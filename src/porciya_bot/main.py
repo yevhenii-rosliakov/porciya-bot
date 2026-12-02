@@ -1,4 +1,4 @@
-"""Entry point: wires settings, DB, Claude, Telegram polling, scheduler and health server."""
+"""Entry point: wires settings, DB, Claude, Telegram polling and the health server."""
 
 from __future__ import annotations
 
@@ -23,17 +23,12 @@ from .meal_buffer import MealBuffer
 from .migrate import upgrade_to_head
 from .pipeline import MealPipeline
 from .ratelimit import RateLimiter
-from .scheduler import create_scheduler
 
 log = logging.getLogger("porciya_bot")
 
 BOT_COMMANDS = [
     ("help", "Довідка"),
     ("today", "Що з'їдено сьогодні"),
-    ("stats", "Моя статистика [week|month]"),
-    ("top", "Рейтинги чату [week|month]"),
-    ("goal", "Денна ціль, ккал"),
-    ("roast", "Рівень підколок off|soft|spicy"),
     ("review", "Переоцінити фото (у відповідь)"),
     ("chatid", "ID чату"),
     ("forgetme", "Видалити мої дані"),
@@ -61,7 +56,6 @@ async def amain(settings: Settings) -> None:
         model=settings.anthropic_model,
         max_tokens=settings.max_tokens,
         system_prompt=load_prompt(settings.prompts_dir, "review.md"),
-        recap_prompt=load_prompt(settings.prompts_dir, "recap.md"),
         effort=settings.anthropic_effort,
         use_fallbacks=settings.anthropic_fallbacks,
     )
@@ -95,8 +89,6 @@ async def amain(settings: Settings) -> None:
     dp.include_router(commands.build_router(settings, db, pipeline))
     dp.include_router(photos.build_router(buffer))
 
-    scheduler = create_scheduler(bot, db, settings, analyzer)
-
     @dp.startup()
     async def on_startup() -> None:
         try:
@@ -105,7 +97,6 @@ async def amain(settings: Settings) -> None:
             )
         except Exception:
             log.warning("set_my_commands failed", exc_info=True)
-        scheduler.start()
         health.polling_started = True
         log.info(
             "polling started",
@@ -115,7 +106,6 @@ async def amain(settings: Settings) -> None:
     @dp.shutdown()
     async def on_shutdown() -> None:
         health.polling_started = False
-        scheduler.shutdown(wait=False)
         await buffer.aclose()
 
     try:

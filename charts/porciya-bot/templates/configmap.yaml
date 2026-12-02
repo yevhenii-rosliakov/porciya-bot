@@ -20,10 +20,6 @@ data:
   DB_PATH: "/data/porciya.db"
   TIMEZONE: {{ .Values.config.timezone | quote }}
   DEFAULT_LANGUAGE: {{ .Values.config.defaultLanguage | quote }}
-  REMINDER_TIME: {{ .Values.config.reminderTime | quote }}
-  RECAP_DAY: {{ .Values.config.recapDay | quote }}
-  RECAP_TIME: {{ .Values.config.recapTime | quote }}
-  ROAST_DEFAULT: {{ .Values.config.roastDefault | quote }}
   MEAL_WINDOW_SECONDS: {{ .Values.config.mealWindowSeconds | quote }}
   DEBOUNCE_SECONDS: {{ .Values.config.debounceSeconds | quote }}
   RATE_LIMIT_PER_HOUR: {{ .Values.config.rateLimitPerHour | quote }}

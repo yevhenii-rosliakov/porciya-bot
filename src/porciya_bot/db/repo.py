@@ -9,7 +9,7 @@ from datetime import date, datetime
 from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from .models import DailySummary, JobRun, Joke, Meal, User
+from .models import DailySummary, Joke, Meal, User
 
 JOKES_KEEP_PER_USER = 50
 
@@ -57,7 +57,6 @@ async def upsert_user(
     chat_id: int,
     first_name: str,
     username: str | None,
-    roast_default: str,
 ) -> User:
     user = await session.get(User, user_id)
     if user is None:
@@ -66,7 +65,6 @@ async def upsert_user(
             chat_id=chat_id,
             first_name=first_name or "",
             username=username,
-            roast_level=roast_default,
         )
         session.add(user)
     else:
@@ -153,17 +151,6 @@ async def upsert_daily_summary(
     return row
 
 
-async def summaries_between(
-    session: AsyncSession, start: date, end_inclusive: date, user_ids: list[int] | None = None
-) -> list[DailySummary]:
-    stmt = select(DailySummary).where(
-        DailySummary.date >= start, DailySummary.date <= end_inclusive
-    )
-    if user_ids is not None:
-        stmt = stmt.where(DailySummary.user_id.in_(user_ids))
-    return list((await session.execute(stmt)).scalars())
-
-
 # --- jokes ---------------------------------------------------------------------------------
 
 
@@ -194,20 +181,3 @@ async def add_joke(session: AsyncSession, user_id: int, joke: str) -> None:
             .offset(JOKES_KEEP_PER_USER)
         )
         await session.execute(delete(Joke).where(Joke.id.in_(old_ids)))
-
-
-# --- job runs ------------------------------------------------------------------------------
-
-
-async def job_last_sent(session: AsyncSession, job: str, chat_id: int) -> date | None:
-    row = await session.get(JobRun, (job, chat_id))
-    return row.last_sent_date if row else None
-
-
-async def mark_job_sent(session: AsyncSession, job: str, chat_id: int, day: date) -> None:
-    row = await session.get(JobRun, (job, chat_id))
-    if row is None:
-        session.add(JobRun(job=job, chat_id=chat_id, last_sent_date=day))
-    else:
-        row.last_sent_date = day
-    await session.flush()

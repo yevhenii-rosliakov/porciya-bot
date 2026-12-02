@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from datetime import time
 from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Literal
@@ -12,10 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-RoastLevel = Literal["off", "soft", "spicy"]
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
-
-_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def _default_resources_dir() -> Path:
@@ -52,11 +48,6 @@ class Settings(BaseSettings):
     timezone: str = "Europe/Warsaw"
     default_language: str = "uk"
 
-    reminder_time: time = time(21, 0)
-    recap_day: str = "sun"
-    recap_time: time = time(20, 0)
-
-    roast_default: RoastLevel = "spicy"
     meal_window_seconds: float = Field(default=60, gt=0)
     debounce_seconds: float = Field(default=5, gt=0)
     max_images_per_meal: int = Field(default=4, ge=1, le=10)
@@ -86,14 +77,6 @@ class Settings(BaseSettings):
             ZoneInfo(v)
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise ValueError(f"unknown TIMEZONE {v!r}") from e
-        return v
-
-    @field_validator("recap_day")
-    @classmethod
-    def _check_day(cls, v: str) -> str:
-        v = v.strip().lower()[:3]
-        if v not in _WEEKDAYS:
-            raise ValueError(f"RECAP_DAY must be one of {', '.join(_WEEKDAYS)}")
         return v
 
     @field_validator("log_level")

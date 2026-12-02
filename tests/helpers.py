@@ -6,17 +6,14 @@ from porciya_bot.db import repo
 from porciya_bot.db.models import Meal
 
 
-async def add_user(session, uid: int, chat_id: int = -100, name: str = "", goal: int | None = None):
-    user = await repo.upsert_user(
+async def add_user(session, uid: int, chat_id: int = -100, name: str = ""):
+    return await repo.upsert_user(
         session,
         user_id=uid,
         chat_id=chat_id,
         first_name=name or f"U{uid}",
         username=None,
-        roast_default="spicy",
     )
-    user.daily_kcal_goal = goal
-    return user
 
 
 async def add_meal(

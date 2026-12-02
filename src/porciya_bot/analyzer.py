@@ -102,21 +102,17 @@ class ImageData:
 @dataclass
 class AnalysisContext:
     language: str
-    roast_level: str
     first_name: str
     local_time: str
     caption: str = ""
-    daily_goal: int | None = None
     today_before: dict[str, int] = field(default_factory=dict)
     recent_jokes: list[str] = field(default_factory=list)
 
     def to_prompt(self) -> str:
         payload = {
             "language": self.language,
-            "roast_level": self.roast_level,
             "user_first_name": self.first_name,
             "local_time": self.local_time,
-            "daily_kcal_goal": self.daily_goal,
             "today_total_before_this_meal": self.today_before,
             "recent_jokes_do_not_repeat": self.recent_jokes,
         }
@@ -161,7 +157,6 @@ class Analyzer:
         model: str,
         max_tokens: int,
         system_prompt: str,
-        recap_prompt: str = "",
         effort: str | None = "low",
         use_fallbacks: bool = True,
     ) -> None:
@@ -169,7 +164,6 @@ class Analyzer:
         self.model = model
         self.max_tokens = max_tokens
         self.system_prompt = system_prompt
-        self.recap_prompt = recap_prompt
         self.effort = effort
         self.use_fallbacks = use_fallbacks
 
@@ -275,22 +269,3 @@ class Analyzer:
         if getattr(response, "stop_reason", None) == "refusal" or not text:
             return AnalysisResult()
         return AnalysisResult(fallback_text=text)
-
-    # ------------------------------------------------------------------ weekly recap
-
-    async def recap(self, stats: dict[str, Any], language: str) -> str | None:
-        if not self.recap_prompt:
-            return None
-        content = [
-            {
-                "type": "text",
-                "text": "Weekly stats (JSON):\n"
-                + json.dumps(stats, ensure_ascii=False, indent=1)
-                + f"\n\nWrite the recap in language: {language}.",
-            }
-        ]
-        response = await self._create(system=self.recap_prompt, content=content, structured=False)
-        self._log_usage(response, "recap")
-        if getattr(response, "stop_reason", None) in ("refusal",):
-            return None
-        return self._text_of(response) or None

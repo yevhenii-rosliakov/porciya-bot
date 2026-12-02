@@ -24,10 +24,6 @@ config:
   allowPrivate: false
   timezone: Europe/Warsaw
   defaultLanguage: uk
-  reminderTime: "21:00"
-  recapDay: sun
-  recapTime: "20:00"
-  roastDefault: spicy
   mealWindowSeconds: 60
   debounceSeconds: 5
   rateLimitPerHour: 20

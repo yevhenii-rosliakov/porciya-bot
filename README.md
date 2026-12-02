@@ -2,13 +2,12 @@
 
 A Telegram bot for a group of friends who track what they eat. People post a photo of a meal
 (plus, optionally, a screenshot of the macros from their calorie app). The bot sends the
-images to Claude, saves the numbers in SQLite and replies with a short, funny review in
-Ukrainian. In the evening it nudges everyone to post their daily summary. It also keeps
-per-user stats and group leaderboards.
+images to Claude, which rates the plate like a nutritionist (protein/fat/carbs balance,
+what's on it, portion size) and delivers the verdict as a harsh, funny roast in Ukrainian.
+The bot also counts calories: each dish's kcal and macros, plus today's running total.
 
 - Python 3.12, aiogram 3, the official `anthropic` SDK (vision + JSON-schema structured output)
 - SQLite (WAL) via SQLAlchemy 2 async + Alembic, with migrations applied on startup
-- APScheduler for the evening reminder and the weekly recap
 - Docker image (amd64/arm64), docker-compose, Helm chart, GitHub Actions
 
 ## How it works
@@ -21,18 +20,18 @@ per-user stats and group leaderboards.
    `health_score`, `is_junk`, `portion_vs_logged`, `reply_text`, `joke`).
    - No screenshot: the model estimates the macros from the photo.
    - A screenshot of the whole day's totals: saved as that day's **daily summary**, which
-     replaces the sum of meals in the stats. If it's posted before `SUMMARY_CUTOFF_HOUR`
+     replaces the sum of meals for that day. If it's posted before `SUMMARY_CUTOFF_HOUR`
      (04:00), it counts for the previous day.
    - A screenshot with no food photo: the bot asks for the photo and saves nothing.
-3. The bot replies with the review plus a line of numbers it computes itself, and today's
-   running total against your goal.
+3. The bot replies with the review (a score out of 10, what's wrong with the plate, what to
+   swap), plus a line of numbers and today's running total.
 4. A photo sent after the review but still inside the window (for example, the screenshot 20 s
    after the food) re-analyses the meal with all its images. The stored meal is replaced and
    the review is edited in place.
 
 The persona and its limits are in [`prompts/review.md`](prompts/review.md). It never jokes about
 health conditions, never suggests extreme restriction, and turns kind when the caption says
-the person feels bad. Users can set the roast level with `/roast`. The bot sends each user's
+the person feels bad. The roast is always at full strength. The bot sends each user's
 recent jokes to the model so it doesn't repeat itself.
 
 ## Telegram setup
@@ -50,11 +49,7 @@ recent jokes to the model so it doesn't repeat itself.
 
 | Command | What it does |
 |---|---|
-| `/goal 2000` | Set your daily kcal goal (`/goal off` removes it) |
-| `/today` | Today's totals compared with your goal |
-| `/stats [week\|month]` | Daily averages, junk meals, average health score, streaks, days over goal |
-| `/top [week\|month]` | Group leaderboards: most meals, healthiest, junk king, most days over goal |
-| `/roast off\|soft\|spicy` | Your roast level (default from `ROAST_DEFAULT`) |
+| `/today` | Today's kcal and macros |
 | `/review` | Reply to a photo with this to re-evaluate it; the stored meal is replaced |
 | `/chatid` | Show the chat ID |
 | `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
@@ -76,11 +71,8 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `ALLOWED_CHAT_IDS` | empty | comma-separated group IDs |
 | `ALLOW_PRIVATE` | `false` | |
 | `DB_PATH` | `/data/porciya.db` | |
-| `TIMEZONE` | `Europe/Warsaw` | sets day boundaries and job times |
+| `TIMEZONE` | `Europe/Warsaw` | sets day boundaries |
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
-| `REMINDER_TIME` | `21:00` | |
-| `RECAP_DAY` / `RECAP_TIME` | `sun` / `20:00` | |
-| `ROAST_DEFAULT` | `spicy` | `off`, `soft` or `spicy` |
 | `MEAL_WINDOW_SECONDS` / `DEBOUNCE_SECONDS` | `60` / `5` | |
 | `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour |
 | `SUMMARY_CUTOFF_HOUR` | `4` | |
@@ -173,19 +165,18 @@ To restore: stop the bot and copy a backup file over `/data/porciya.db`. Delete 
 
 ```
 src/porciya_bot/
-  main.py          wiring: settings, migrations, Claude, aiogram, scheduler, health
+  main.py          wiring: settings, migrations, Claude, aiogram, health
   config.py        pydantic-settings
   i18n.py          t("key", **kwargs) over locales/*.yaml
   meal_buffer.py   groups photos into meals (albums, window, debounce, revisions)
   analyzer.py      Claude call, JSON schema, validation, retry/fallback
   pipeline.py      download → analyze → store → reply
-  scheduler.py     evening reminder + weekly recap (idempotent)
   handlers/        photos.py, commands.py
   db/              models.py, repo.py, stats.py
   health.py, access.py, ratelimit.py, formatting.py, backup.py, migrate.py
 migrations/        Alembic
 locales/uk.yaml    all user-facing strings
-prompts/           review.md (persona), recap.md
+prompts/           review.md (plate assessment + persona)
 charts/porciya-bot Helm chart
 ```
 
