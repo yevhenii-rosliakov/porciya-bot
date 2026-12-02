@@ -47,14 +47,14 @@ async def test_meal_is_stored_and_reviewed(db, settings, fake_bot) -> None:
     assert (row.kcal, row.is_junk, row.source_message_ids) == (850, True, "10,11")
     assert row.reply_message_id == fake_bot.sent[0]["message_id"]
     assert jokes == ["фея похудея"]
-    text = fake_bot.sent[0]["text"]
-    assert "фея похудея" in text and "<b>850</b>" in text and "Сьогодні: 850" in text
+    # The whole message is Claude's text: no bot-made footer is appended.
+    assert fake_bot.sent[0]["text"] == "О, фея похудея прилетіла 🧚"
     assert fake_bot.sent[0]["reply_parameters"].message_id == 10
     assert len(client.messages.calls[0]["messages"][0]["content"]) == 3  # 2 images + text
 
 
 async def test_revision_replaces_meal_and_edits_reply(db, settings, fake_bot) -> None:
-    p, _ = make_pipeline(
+    p, client = make_pipeline(
         fake_bot,
         db,
         settings,
@@ -69,11 +69,13 @@ async def test_revision_replaces_meal_and_edits_reply(db, settings, fake_bot) ->
         rows = list((await s.execute(select(Meal))).scalars())
     assert len(rows) == 1 and rows[0].kcal == 650 and rows[0].source_message_ids == "10,12"
     assert len(fake_bot.sent) == 1 and len(fake_bot.edited) == 1
-    assert "Сьогодні: 650" in fake_bot.edited[0]["text"]  # old meal excluded from total
+    # The replaced meal is excluded from the "today so far" total given to Claude.
+    second_prompt = client.messages.calls[1]["messages"][0]["content"][-1]["text"]
+    assert '"kcal": 0' in second_prompt
 
 
 async def test_daily_summary_before_cutoff_goes_to_previous_day(db, settings, fake_bot) -> None:
-    p, _ = make_pipeline(
+    p, client = make_pipeline(
         fake_bot, db, settings, [text_response(analysis_json(kind="daily_summary", kcal=2100))]
     )
     # 01:30 local on Dec 3 (00:30 UTC) -> counts for Dec 2
@@ -82,7 +84,8 @@ async def test_daily_summary_before_cutoff_goes_to_previous_day(db, settings, fa
         row = (await s.execute(select(DailySummary))).scalar_one()
     assert (row.date, row.kcal) == (date(2026, 12, 2), 2100)
     assert await count(db, Meal) == 0
-    assert "02.12" in fake_bot.sent[0]["text"]
+    prompt = client.messages.calls[0]["messages"][0]["content"][-1]["text"]
+    assert '"daily_summary_date": "2026-12-02"' in prompt
 
 
 async def test_unclear_is_not_stored(db, settings, fake_bot) -> None:

@@ -37,16 +37,6 @@ review:
   usage: "↩️ Надішли /review у відповідь на фото страви."
   started: "🔁 Переоцінюю…"
 
-meal:
-  footer: "🔥 <b>{kcal}</b> ккал · Б {protein} · Ж {fat} · В {carbs} <i>({source})</i>"
-  source:
-    screenshot: "зі скріну"
-    estimate: "на око"
-  today: "📊 Сьогодні: {total} ккал"
-
-summary:
-  saved: "📝 Підсумок за {date}: <b>{kcal}</b> ккал · Б {protein} · Ж {fat} · В {carbs}"
-
 errors:
   api:
     - "😵 Щось я перегрівся і не можу оцінити цю страву. Спробуй ще раз трохи згодом."

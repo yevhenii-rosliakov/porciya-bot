@@ -106,6 +106,8 @@ class AnalysisContext:
     local_time: str
     caption: str = ""
     today_before: dict[str, int] = field(default_factory=dict)
+    # Date a daily-summary screenshot would be counted for (differs from today after midnight).
+    summary_date: str = ""
     recent_jokes: list[str] = field(default_factory=list)
 
     def to_prompt(self) -> str:
@@ -114,6 +116,7 @@ class AnalysisContext:
             "user_first_name": self.first_name,
             "local_time": self.local_time,
             "today_total_before_this_meal": self.today_before,
+            "daily_summary_date": self.summary_date,
             "recent_jokes_do_not_repeat": self.recent_jokes,
         }
         notes = self.caption.strip() or "(no caption)"

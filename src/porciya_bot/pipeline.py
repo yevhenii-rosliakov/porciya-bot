@@ -216,6 +216,7 @@ class MealPipeline:
             language=t("language_name", lang),
             first_name=meal.first_name,
             local_time=now_local.strftime("%Y-%m-%d %H:%M (%A)"),
+            summary_date=self.summary_day(now_local).isoformat(),
             caption=meal.caption,
             today_before={
                 "kcal": before.kcal,
@@ -223,6 +224,7 @@ class MealPipeline:
                 "fat_g": before.fat_g,
                 "carbs_g": before.carbs_g,
                 "meals_logged": before.meals,
+                "from_daily_summary_screenshot": before.source == "summary",
             },
             recent_jokes=jokes,
         )
@@ -246,7 +248,6 @@ class MealPipeline:
         a = result.analysis
         assert a is not None
         stored_meal_id: int | None = prev.meal_id if prev else None
-        lines = [a.reply_text]
         async with self.db.session() as session:
             if a.kind == "meal":
                 if replaced_id:
@@ -272,20 +273,6 @@ class MealPipeline:
                 )
                 stored_meal_id = row.id
                 await repo.add_joke(session, meal.user_id, a.joke)
-                total = before.kcal + a.kcal if before.source != "summary" else before.kcal
-                lines.append("")
-                lines.append(
-                    t(
-                        "meal.footer",
-                        lang,
-                        kcal=a.kcal,
-                        protein=a.protein_g,
-                        fat=a.fat_g,
-                        carbs=a.carbs_g,
-                        source=t(f"meal.source.{a.macros_source}", lang),
-                    )
-                )
-                lines.append(t("meal.today", lang, total=total))
             elif a.kind == "daily_summary":
                 day = self.summary_day(now_local)
                 await repo.upsert_daily_summary(
@@ -299,23 +286,9 @@ class MealPipeline:
                     source="screenshot",
                 )
                 await repo.add_joke(session, meal.user_id, a.joke)
-                lines.append("")
-                lines.append(
-                    t(
-                        "summary.saved",
-                        lang,
-                        date=day.strftime("%d.%m"),
-                        kcal=a.kcal,
-                        protein=a.protein_g,
-                        fat=a.fat_g,
-                        carbs=a.carbs_g,
-                    )
-                )
             await session.commit()
 
-        reply_id = await self.send_html(
-            chat_id, "\n".join(lines), reply_to=reply_to, edit_id=edit_id
-        )
+        reply_id = await self.send_html(chat_id, a.reply_text, reply_to=reply_to, edit_id=edit_id)
         if stored_meal_id and reply_id and a.kind == "meal":
             async with self.db.session() as session:
                 row = await session.get(Meal, stored_meal_id)

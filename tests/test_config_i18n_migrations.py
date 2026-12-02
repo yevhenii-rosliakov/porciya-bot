@@ -19,7 +19,7 @@ from .conftest import ROOT, make_settings
 def test_settings_defaults_and_parsing(tmp_path) -> None:
     s = make_settings(tmp_path, allowed_chat_ids="-100, -5325")
     assert s.anthropic_model == "claude-sonnet-5-5"
-    assert s.max_tokens == 800
+    assert s.max_tokens == 2000
     assert s.allowed_chat_ids == [-100, -5325]
     assert (s.meal_window_seconds, s.debounce_seconds, s.rate_limit_per_hour) == (60, 5, 20)
     with pytest.raises(ValidationError):
@@ -27,7 +27,7 @@ def test_settings_defaults_and_parsing(tmp_path) -> None:
 
 
 def test_i18n_formatting_and_variants() -> None:
-    assert "1234" in i18n.t("meal.today", "uk", total=1234)
+    assert "1234" in i18n.t("chatid", "uk", chat_id=1234)
     assert i18n.t("does.not.exist") == "does.not.exist"
     assert len(i18n.variants("errors.api")) >= 2
 

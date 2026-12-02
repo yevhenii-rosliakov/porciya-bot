@@ -32,9 +32,9 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr
 
     anthropic_model: str = "claude-sonnet-5-5"
-    max_tokens: int = Field(default=800, ge=64)
-    # Lower effort keeps the short review fast and within MAX_TOKENS.
-    anthropic_effort: Effort = "low"
+    max_tokens: int = Field(default=2000, ge=64)
+    # Medium effort gives the model room to think up a joke that actually lands.
+    anthropic_effort: Effort = "medium"
     # Server-side refusal fallback ("default" routing). Harmless on models without it.
     anthropic_fallbacks: bool = True
     # SDK-level retries with exponential backoff on 408/409/429/5xx and connection errors.
