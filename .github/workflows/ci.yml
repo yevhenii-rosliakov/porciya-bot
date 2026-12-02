@@ -45,6 +45,11 @@ jobs:
           --set 'config.allowedChatIds={-1001234567890}'
           --set networkPolicy.enabled=true
           --set backup.enabled=true > /dev/null
+      - name: chat ids render as integers
+        run: |
+          out=$(helm template ci charts/porciya-bot --set existingSecret=s \
+            --set 'config.allowedChatIds={-1001234567890,-5325872235}')
+          echo "$out" | grep -F 'ALLOWED_CHAT_IDS: "-1001234567890,-5325872235"'
       - name: helm template (inline secrets + backup to S3)
         run: >
           helm template ci charts/porciya-bot
