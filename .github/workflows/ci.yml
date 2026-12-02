@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --frozen --python 3.12
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format
+        run: uv run ruff format --check .
+      - name: Pytest
+        run: uv run pytest -q
+
+  helm:
+    name: Helm lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: helm lint
+        run: helm lint --strict charts/porciya-bot
+      - name: helm template (existingSecret + backup to PVC + NetworkPolicy)
+        run: >
+          helm template ci charts/porciya-bot
+          --set existingSecret=porciya-secrets
+          --set 'config.allowedChatIds={-1001234567890}'
+          --set networkPolicy.enabled=true
+          --set backup.enabled=true > /dev/null
+      - name: helm template (inline secrets + backup to S3)
+        run: >
+          helm template ci charts/porciya-bot
+          --set secrets.telegramBotToken=x --set secrets.anthropicApiKey=y
+          --set backup.enabled=true --set backup.target=s3
+          --set backup.s3.bucket=b --set backup.s3.existingSecret=s3 > /dev/null
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: porciya-bot:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (imports, resources, backup CLI)
+        run: |
+          docker run --rm --entrypoint python porciya-bot:ci -c \
+            "import porciya_bot.main; from porciya_bot import i18n; i18n.load_locales(__import__('pathlib').Path('/app/locales'))"
+          docker run --rm --entrypoint python porciya-bot:ci -m porciya_bot.backup --help

@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# porciya-bot
+data/
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,16 @@
+porciya-bot {{ .Chart.AppVersion }} is deployed as {{ include "porciya-bot.fullname" . }} (1 replica, Recreate).
+
+{{- if not .Values.config.allowedChatIds }}
+
+WARNING: config.allowedChatIds is empty, so the bot ignores every group.
+  Add the bot to your group, send /chatid there, then:
+  helm upgrade {{ .Release.Name }} <chart> --reuse-values --set 'config.allowedChatIds={-1001234567890}'
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is disabled. The SQLite DB lives in an emptyDir and is lost on pod restart.
+{{- end }}
+
+Logs:    kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "porciya-bot.fullname" . }} -f
+Health:  kubectl -n {{ .Release.Namespace }} port-forward deploy/{{ include "porciya-bot.fullname" . }} 8080:{{ .Values.healthPort }}
+         curl localhost:8080/readyz

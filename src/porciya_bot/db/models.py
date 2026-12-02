@@ -1,0 +1,103 @@
+"""SQLAlchemy ORM models. Datetimes are stored as naive UTC."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    # Telegram user id.
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    # Chat where the user was last seen posting a meal.
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    first_name: Mapped[str] = mapped_column(String(256), default="")
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    daily_kcal_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    roast_level: Mapped[str] = mapped_column(String(8), default="spicy")
+    language: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Meal(Base):
+    __tablename__ = "meals"
+    __table_args__ = (
+        Index("ix_meals_user_eaten", "user_id", "eaten_at"),
+        Index("ix_meals_chat_eaten", "chat_id", "eaten_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    # First photo message of the meal.
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    # All photo message ids, comma-separated (used by /review to find the meal).
+    source_message_ids: Mapped[str] = mapped_column(String(256), default="")
+    # The bot's review message, so a revision can edit it.
+    reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    eaten_at: Mapped[datetime] = mapped_column(DateTime)
+    dish: Mapped[str] = mapped_column(String(256), default="")
+    kcal: Mapped[int] = mapped_column(Integer, default=0)
+    protein_g: Mapped[int] = mapped_column(Integer, default=0)
+    fat_g: Mapped[int] = mapped_column(Integer, default=0)
+    carbs_g: Mapped[int] = mapped_column(Integer, default=0)
+    macros_source: Mapped[str] = mapped_column(String(16), default="estimate")
+    health_score: Mapped[int] = mapped_column(Integer, default=5)
+    is_junk: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str] = mapped_column(String(16), default="meal")
+
+
+class DailySummary(Base):
+    __tablename__ = "daily_summaries"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    kcal: Mapped[int] = mapped_column(Integer, default=0)
+    protein_g: Mapped[int] = mapped_column(Integer, default=0)
+    fat_g: Mapped[int] = mapped_column(Integer, default=0)
+    carbs_g: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(16), default="screenshot")
+
+
+class Joke(Base):
+    __tablename__ = "jokes"
+    __table_args__ = (Index("ix_jokes_user_created", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class JobRun(Base):
+    """Last date a scheduled job posted to a chat — makes jobs idempotent across restarts."""
+
+    __tablename__ = "job_runs"
+
+    job: Mapped[str] = mapped_column(String(32), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    last_sent_date: Mapped[date] = mapped_column(Date)
