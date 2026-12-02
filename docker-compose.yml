@@ -1,0 +1,23 @@
+services:
+  porciya-bot:
+    build: .
+    # Built locally; to use a released image instead, replace with ghcr.io/<owner>/porciya-bot:<tag>
+    image: porciya-bot:local
+    container_name: porciya-bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_PATH: /data/porciya.db
+    volumes:
+      - porciya-data:/data
+    ports:
+      - "127.0.0.1:${HEALTH_HOST_PORT:-18080}:8080"   # health endpoints, local only
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  porciya-data:

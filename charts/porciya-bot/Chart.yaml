@@ -1,0 +1,12 @@
+apiVersion: v2
+name: porciya-bot
+description: Humorous Telegram bot that reviews meals with Claude and tracks nutrition stats
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"
+keywords: [telegram, bot, claude, nutrition]
+sources:
+  - https://github.com/OWNER/porciya-bot
+maintainers:
+  - name: porciya-bot maintainers

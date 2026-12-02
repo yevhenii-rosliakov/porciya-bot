@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "hhmm": { "type": "string", "pattern": "^([01]?[0-9]|2[0-3]):[0-5][0-9]$" },
+    "storageClass": { "type": "string" },
+    "accessModes": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["ReadWriteOnce", "ReadWriteOncePod", "ReadWriteMany", "ReadOnlyMany"] },
+      "minItems": 1
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "requests": { "type": "object" },
+        "limits": { "type": "object" }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["repository"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    }
+  },
+  "properties": {
+    "image": { "$ref": "#/definitions/image" },
+    "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "anthropicModel": { "type": "string", "minLength": 1 },
+        "maxTokens": { "type": "integer", "minimum": 64 },
+        "anthropicEffort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+        "anthropicFallbacks": { "type": "boolean" },
+        "anthropicMaxRetries": { "type": "integer", "minimum": 0 },
+        "allowedChatIds": { "type": "array", "items": { "type": "integer" } },
+        "allowPrivate": { "type": "boolean" },
+        "timezone": { "type": "string", "minLength": 1 },
+        "defaultLanguage": { "type": "string", "minLength": 2 },
+        "reminderTime": { "$ref": "#/definitions/hhmm" },
+        "recapDay": { "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+        "recapTime": { "$ref": "#/definitions/hhmm" },
+        "roastDefault": { "type": "string", "enum": ["off", "soft", "spicy"] },
+        "mealWindowSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "debounceSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "rateLimitPerHour": { "type": "integer", "minimum": 1 },
+        "summaryCutoffHour": { "type": "integer", "minimum": 0, "maximum": 12 },
+        "logLevel": { "type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] }
+      }
+    },
+    "extraEnv": { "type": "array", "items": { "type": "object" } },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "telegramBotToken": { "type": "string" },
+        "anthropicApiKey": { "type": "string" }
+      }
+    },
+    "existingSecret": { "type": "string" },
+    "existingSecretKeys": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["telegramBotToken", "anthropicApiKey"],
+      "properties": {
+        "telegramBotToken": { "type": "string", "minLength": 1 },
+        "anthropicApiKey": { "type": "string", "minLength": 1 }
+      }
+    },
+    "healthPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingClaim": { "type": "string" },
+        "storageClass": { "$ref": "#/definitions/storageClass" },
+        "accessModes": { "$ref": "#/definitions/accessModes" },
+        "size": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|K|M|G|T)?$" },
+        "annotations": { "type": "object" }
+      }
+    },
+    "livenessProbe": { "type": "object" },
+    "readinessProbe": { "type": "object" },
+    "startupProbe": { "type": "object" },
+    "resources": { "$ref": "#/definitions/resources" },
+    "podSecurityContext": { "type": "object" },
+    "securityContext": { "type": "object" },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" },
+        "annotations": { "type": "object" },
+        "automountServiceAccountToken": { "type": "boolean" }
+      }
+    },
+    "podAnnotations": { "type": "object" },
+    "podLabels": { "type": "object" },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "affinity": { "type": "object" },
+    "priorityClassName": { "type": "string" },
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "extraEgress": { "type": "array" }
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": { "type": "string", "minLength": 9 },
+        "keep": { "type": "integer", "minimum": 0 },
+        "target": { "type": "string", "enum": ["pvc", "s3"] },
+        "colocateWithBot": { "type": "boolean" },
+        "successfulJobsHistoryLimit": { "type": "integer", "minimum": 0 },
+        "failedJobsHistoryLimit": { "type": "integer", "minimum": 0 },
+        "resources": { "$ref": "#/definitions/resources" },
+        "pvc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingClaim": { "type": "string" },
+            "storageClass": { "$ref": "#/definitions/storageClass" },
+            "accessModes": { "$ref": "#/definitions/accessModes" },
+            "size": { "type": "string" }
+          }
+        },
+        "s3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": { "$ref": "#/definitions/image" },
+            "bucket": { "type": "string" },
+            "prefix": { "type": "string" },
+            "endpoint": { "type": "string" },
+            "region": { "type": "string" },
+            "existingSecret": { "type": "string" }
+          }
+        }
+      }
+    },
+    "global": { "type": "object" }
+  }
+}
