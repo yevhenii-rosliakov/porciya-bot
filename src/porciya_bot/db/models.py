@@ -35,8 +35,6 @@ class User(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
     first_name: Mapped[str] = mapped_column(String(256), default="")
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    daily_kcal_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    roast_level: Mapped[str] = mapped_column(String(8), default="spicy")
     language: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -91,13 +89,3 @@ class Joke(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class JobRun(Base):
-    """Last date a scheduled job posted to a chat — makes jobs idempotent across restarts."""
-
-    __tablename__ = "job_runs"
-
-    job: Mapped[str] = mapped_column(String(32), primary_key=True)
-    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    last_sent_date: Mapped[date] = mapped_column(Date)

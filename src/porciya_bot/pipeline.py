@@ -204,23 +204,19 @@ class MealPipeline:
                 chat_id=chat_id,
                 first_name=meal.first_name,
                 username=meal.username,
-                roast_default=s.roast_default,
             )
             lang = user.language or s.default_language
             before = await stats.daily_totals(
                 session, user.id, now_local.date(), s.tz, exclude_meal_id=replaced_id
             )
             jokes = await repo.recent_jokes(session, user.id, s.joke_history_size)
-            goal, roast = user.daily_kcal_goal, user.roast_level
             await session.commit()
 
         ctx = AnalysisContext(
             language=t("language_name", lang),
-            roast_level=roast,
             first_name=meal.first_name,
             local_time=now_local.strftime("%Y-%m-%d %H:%M (%A)"),
             caption=meal.caption,
-            daily_goal=goal,
             today_before={
                 "kcal": before.kcal,
                 "protein_g": before.protein_g,
@@ -289,11 +285,7 @@ class MealPipeline:
                         source=t(f"meal.source.{a.macros_source}", lang),
                     )
                 )
-                lines.append(
-                    t("meal.today_goal", lang, total=total, goal=goal)
-                    if goal
-                    else t("meal.today", lang, total=total)
-                )
+                lines.append(t("meal.today", lang, total=total))
             elif a.kind == "daily_summary":
                 day = self.summary_day(now_local)
                 await repo.upsert_daily_summary(

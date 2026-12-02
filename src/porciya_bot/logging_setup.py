@@ -33,5 +33,5 @@ def setup_logging(level: str = "INFO") -> None:
     root.handlers[:] = [handler]
     root.setLevel(level)
     # Chatty / potentially sensitive third-party loggers stay quiet at INFO.
-    for name in ("httpx", "httpx2", "httpcore", "anthropic", "aiogram.event", "apscheduler"):
+    for name in ("httpx", "httpx2", "httpcore", "anthropic", "aiogram.event"):
         logging.getLogger(name).setLevel(logging.DEBUG if level == "DEBUG" else logging.WARNING)

@@ -12,15 +12,11 @@ from ..config import Settings
 from ..db import repo, stats
 from ..db.models import User, utcnow
 from ..db.repo import Database
-from ..formatting import format_stats, format_today, format_top
+from ..formatting import format_today
 from ..i18n import t
 from ..meal_buffer import BufferedMeal
 from ..pipeline import MealPipeline
 from .photos import photo_item_from_message
-
-GOAL_MIN, GOAL_MAX = 800, 10000
-ROAST_LEVELS = ("off", "soft", "spicy")
-PERIODS = ("week", "month")
 
 
 def build_router(settings: Settings, db: Database, pipeline: MealPipeline) -> Router:
@@ -44,12 +40,7 @@ def build_router(settings: Settings, db: Database, pipeline: MealPipeline) -> Ro
             chat_id=message.chat.id,
             first_name=u.first_name,
             username=u.username,
-            roast_default=settings.roast_default,
         )
-
-    def period_arg(command: CommandObject) -> str:
-        arg = (command.args or "").strip().lower()
-        return arg if arg in PERIODS else "week"
 
     @router.message(Command("start", "help"))
     async def cmd_help(message: Message) -> None:
@@ -59,48 +50,6 @@ def build_router(settings: Settings, db: Database, pipeline: MealPipeline) -> Ro
     async def cmd_chatid(message: Message) -> None:
         await message.answer(t("chatid", lang, chat_id=message.chat.id))
 
-    @router.message(Command("goal"))
-    async def cmd_goal(message: Message, command: CommandObject) -> None:
-        if message.from_user is None:
-            return
-        arg = (command.args or "").strip().lower()
-        if not arg:
-            await message.reply(t("goal.usage", lang))
-            return
-        async with db.session() as session:
-            user = await ensure_user(session, message)
-            if arg in ("off", "0", "none"):
-                user.daily_kcal_goal = None
-                text = t("goal.cleared", lang)
-            else:
-                try:
-                    goal = int(arg.replace(" ", ""))
-                except ValueError:
-                    goal = -1
-                if not GOAL_MIN <= goal <= GOAL_MAX:
-                    await message.reply(t("goal.invalid", lang, min=GOAL_MIN, max=GOAL_MAX))
-                    return
-                user.daily_kcal_goal = goal
-                text = t("goal.set", lang, goal=goal)
-            await session.commit()
-        await message.reply(text)
-
-    @router.message(Command("roast"))
-    async def cmd_roast(message: Message, command: CommandObject) -> None:
-        if message.from_user is None:
-            return
-        arg = (command.args or "").strip().lower()
-        async with db.session() as session:
-            user = await ensure_user(session, message)
-            if arg not in ROAST_LEVELS:
-                level = user.roast_level
-                await session.commit()
-                await message.reply(t("roast.usage", lang, level=level))
-                return
-            user.roast_level = arg
-            await session.commit()
-        await message.reply(t(f"roast.set.{arg}", lang))
-
     @router.message(Command("today"))
     async def cmd_today(message: Message) -> None:
         if message.from_user is None:
@@ -109,25 +58,7 @@ def build_router(settings: Settings, db: Database, pipeline: MealPipeline) -> Ro
             user = await ensure_user(session, message)
             totals = await stats.daily_totals(session, user.id, today(), settings.tz)
             await session.commit()
-        await message.reply(format_today(user.first_name, totals, user.daily_kcal_goal, lang))
-
-    @router.message(Command("stats"))
-    async def cmd_stats(message: Message, command: CommandObject) -> None:
-        if message.from_user is None:
-            return
-        async with db.session() as session:
-            user = await ensure_user(session, message)
-            s = await stats.user_stats(session, user, today(), period_arg(command), settings.tz)
-            await session.commit()
-        await message.reply(format_stats(user.first_name, s, lang))
-
-    @router.message(Command("top"))
-    async def cmd_top(message: Message, command: CommandObject) -> None:
-        async with db.session() as session:
-            boards = await stats.leaderboards(
-                session, message.chat.id, today(), period_arg(command), settings.tz
-            )
-        await message.reply(format_top(boards, lang))
+        await message.reply(format_today(user.first_name, totals, lang))
 
     @router.message(Command("forgetme"))
     async def cmd_forgetme(message: Message, command: CommandObject) -> None:

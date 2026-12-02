@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from datetime import time
 from pathlib import Path
 
 import pytest
@@ -18,25 +17,19 @@ from .conftest import ROOT, make_settings
 
 
 def test_settings_defaults_and_parsing(tmp_path) -> None:
-    s = make_settings(tmp_path, reminder_time="21:30", recap_day="Sunday")
+    s = make_settings(tmp_path, allowed_chat_ids="-100, -5325")
     assert s.anthropic_model == "claude-sonnet-5-5"
     assert s.max_tokens == 800
-    assert s.reminder_time == time(21, 30)
-    assert s.recap_day == "sun"
-    assert s.roast_default == "spicy"
+    assert s.allowed_chat_ids == [-100, -5325]
     assert (s.meal_window_seconds, s.debounce_seconds, s.rate_limit_per_hour) == (60, 5, 20)
     with pytest.raises(ValidationError):
         make_settings(tmp_path, timezone="Mars/Olympus")
-    with pytest.raises(ValidationError):
-        make_settings(tmp_path, roast_default="nuclear")
 
 
 def test_i18n_formatting_and_variants() -> None:
-    assert "2000" in i18n.t("goal.set", "uk", goal=2000)
+    assert "1234" in i18n.t("meal.today", "uk", total=1234)
     assert i18n.t("does.not.exist") == "does.not.exist"
-    assert len(i18n.variants("reminder.templates")) >= 3
-    assert all("{mentions}" in v for v in i18n.variants("reminder.templates"))
-    assert i18n.t("roast.set.off") != "roast.set.off"  # 'off' must not become YAML false
+    assert len(i18n.variants("errors.api")) >= 2
 
 
 def test_all_used_i18n_keys_exist() -> None:
@@ -48,10 +41,6 @@ def test_all_used_i18n_keys_exist() -> None:
     for key in keys:
         if "{a.macros_source}" in key:
             expanded |= {key.replace("{a.macros_source}", v) for v in ("screenshot", "estimate")}
-        elif "{arg}" in key:
-            expanded |= {key.replace("{arg}", v) for v in ("off", "soft", "spicy")}
-        elif "{s.period}" in key or "{boards.period}" in key:
-            expanded |= {"period.week", "period.month"}
         else:
             expanded.add(key)
     missing = sorted(k for k in expanded if i18n.raw(k, "uk") is None)
