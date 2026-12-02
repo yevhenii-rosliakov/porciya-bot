@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from datetime import date, datetime
 
+from porciya_bot import i18n
 from porciya_bot.db import repo
 from porciya_bot.scheduler import RECAP_JOB, REMINDER_JOB, send_recaps, send_reminders
 
@@ -70,7 +71,9 @@ async def test_recap_uses_model_and_is_idempotent(db, settings, fake_bot) -> Non
     assert sent == {-100: True, -200: True}
     texts = {m["chat_id"]: m["text"] for m in fake_bot.sent}
     assert texts[-100] == "<b>Тиждень огонь</b>"
-    assert "Підсумки тижня" in texts[-200]  # model failed -> template fallback
+    # model failed -> template fallback (one of the header variants + the leaderboards)
+    assert any(h in texts[-200] for h in i18n.variants("recap.header", "uk"))
+    assert "Рейтинги за тиждень" in texts[-200]
     assert "Іван" in texts[-200]
     again = await send_recaps(fake_bot, db, settings, analyzer, now_utc=NOW)
     assert again == {-100: False, -200: False}
