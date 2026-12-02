@@ -15,8 +15,8 @@ fullnameOverride: ""
 # Non-secret configuration (rendered into a ConfigMap).
 config:
   anthropicModel: claude-sonnet-5-5
-  maxTokens: 800
-  anthropicEffort: low
+  maxTokens: 2000
+  anthropicEffort: medium
   anthropicFallbacks: true
   anthropicMaxRetries: 4
   # Group chat ids the bot works in (use /chatid in the group).

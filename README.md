@@ -64,8 +64,8 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `TELEGRAM_BOT_TOKEN` | — | required |
 | `ANTHROPIC_API_KEY` | — | required |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | |
-| `MAX_TOKENS` | `800` | Output cap per review. Raise it if you see `stop_reason=max_tokens` in logs |
-| `ANTHROPIC_EFFORT` | `low` | `low`…`max`; low keeps reviews fast and inside `MAX_TOKENS` |
+| `MAX_TOKENS` | `2000` | Output cap per review. Raise it if you see `stop_reason=max_tokens` in logs |
+| `ANTHROPIC_EFFORT` | `medium` | `low`…`max`; medium gives the model room to come up with jokes that land |
 | `ANTHROPIC_FALLBACKS` | `true` | Server-side refusal fallback (`fallbacks: "default"`) |
 | `ANTHROPIC_MAX_RETRIES` | `4` | SDK retries with exponential backoff on 429/5xx/network errors |
 | `ALLOWED_CHAT_IDS` | empty | comma-separated group IDs |
