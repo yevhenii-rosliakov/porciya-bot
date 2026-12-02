@@ -10,7 +10,12 @@ data:
   ANTHROPIC_EFFORT: {{ .Values.config.anthropicEffort | quote }}
   ANTHROPIC_FALLBACKS: {{ .Values.config.anthropicFallbacks | quote }}
   ANTHROPIC_MAX_RETRIES: {{ .Values.config.anthropicMaxRetries | quote }}
-  ALLOWED_CHAT_IDS: {{ join "," .Values.config.allowedChatIds | quote }}
+  {{- /* YAML/JSON numbers reach templates as float64: format as integers, not 1e+09 */}}
+  {{- $chatIds := list }}
+  {{- range .Values.config.allowedChatIds }}
+  {{- $chatIds = append $chatIds (printf "%d" (int64 .)) }}
+  {{- end }}
+  ALLOWED_CHAT_IDS: {{ join "," $chatIds | quote }}
   ALLOW_PRIVATE: {{ .Values.config.allowPrivate | quote }}
   DB_PATH: "/data/porciya.db"
   TIMEZONE: {{ .Values.config.timezone | quote }}
