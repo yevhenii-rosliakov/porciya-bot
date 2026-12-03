@@ -1,0 +1,15 @@
+# What's new, posted once to every allowed group after an update. Newest release first.
+# Add an entry with every release that users should hear about; notes are Telegram HTML
+# (only <b>, <i>, <u>, <s>, <code>; escape <, >, & as &lt; &gt; &amp;).
+# A restart without a new entry posts nothing.
+
+- version: "0.0.9"
+  notes: |
+    • Розкажи про себе — і я враховуватиму це, коли розбиратиму твою тарілку:
+      /age 32 — вік
+      /activity офіс, 3 тренування на тиждень — твоя активність за день
+      /about хочу скинути 10 кг, не їм свинину — що ще мені варто знати
+      /profile — що я про тебе знаю
+    • /weight 102 — записати вагу. Покажу, на скільки кг і % ти схуд(ла) чи набрав(ла) від минулого зважування і від початку.
+    • Відповідай на мої повідомлення — я відповім. Або клич мене через @ у будь-якому повідомленні.
+    • Команди /review більше немає.

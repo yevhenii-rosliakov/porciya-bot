@@ -5,7 +5,13 @@ metadata:
   labels:
     {{- include "porciya-bot.labels" . | nindent 4 }}
 data:
-  ANTHROPIC_MODEL: {{ .Values.config.anthropicModel | quote }}
+  MODEL_CLASSIFY: {{ .Values.config.models.classify | quote }}
+  MODEL_EXTRACT: {{ .Values.config.models.extract | quote }}
+  MODEL_EXTRACT_FALLBACK: {{ .Values.config.models.extractFallback | quote }}
+  MODEL_REVIEW: {{ .Values.config.models.review | quote }}
+  MODEL_SUMMARY: {{ .Values.config.models.summary | quote }}
+  MODEL_REPLY: {{ .Values.config.models.reply | quote }}
+  EXTRACT_MIN_CONFIDENCE: {{ .Values.config.extractMinConfidence | quote }}
   MAX_TOKENS: {{ .Values.config.maxTokens | quote }}
   ANTHROPIC_EFFORT: {{ .Values.config.anthropicEffort | quote }}
   ANTHROPIC_FALLBACKS: {{ .Values.config.anthropicFallbacks | quote }}

@@ -35,7 +35,20 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "anthropicModel": { "type": "string", "minLength": 1 },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["classify", "extract", "extractFallback", "review", "summary", "reply"],
+          "properties": {
+            "classify": { "type": "string", "minLength": 1 },
+            "extract": { "type": "string", "minLength": 1 },
+            "extractFallback": { "type": "string", "minLength": 1 },
+            "review": { "type": "string", "minLength": 1 },
+            "summary": { "type": "string", "minLength": 1 },
+            "reply": { "type": "string", "minLength": 1 }
+          }
+        },
+        "extractMinConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "maxTokens": { "type": "integer", "minimum": 64 },
         "anthropicEffort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
         "anthropicFallbacks": { "type": "boolean" },

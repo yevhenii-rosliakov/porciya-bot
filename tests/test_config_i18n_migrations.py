@@ -18,7 +18,7 @@ from .conftest import ROOT, make_settings
 
 def test_settings_defaults_and_parsing(tmp_path) -> None:
     s = make_settings(tmp_path, allowed_chat_ids="-100, -5325")
-    assert s.anthropic_model == "claude-sonnet-5-5"
+    assert (s.model_classify, s.model_review) == ("claude-haiku-5-5", "claude-sonnet-5-5")
     assert s.max_tokens == 2000
     assert s.allowed_chat_ids == [-100, -5325]
     assert (s.meal_window_seconds, s.debounce_seconds, s.rate_limit_per_hour) == (60, 5, 20)
@@ -37,10 +37,16 @@ def test_all_used_i18n_keys_exist() -> None:
     keys: set[str] = set()
     for path in (ROOT / "src").rglob("*.py"):
         keys |= set(pattern.findall(path.read_text(encoding="utf-8")))
+    placeholders = {
+        "{field}": ("activity", "about"),
+        "{trend}": ("lost", "gained", "same"),
+    }
     expanded: set[str] = set()
     for key in keys:
-        if "{a.macros_source}" in key:
-            expanded |= {key.replace("{a.macros_source}", v) for v in ("screenshot", "estimate")}
+        for ph, values in placeholders.items():
+            if ph in key:
+                expanded |= {key.replace(ph, v) for v in values}
+                break
         else:
             expanded.add(key)
     missing = sorted(k for k in expanded if i18n.raw(k, "uk") is None)

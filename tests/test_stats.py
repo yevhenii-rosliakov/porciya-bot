@@ -60,19 +60,18 @@ async def test_summary_overrides_meal_sum(db) -> None:
     assert other_day.source == "none"
 
 
-async def test_find_meal_by_message_and_forget(db) -> None:
+async def test_forget_user_deletes_everything(db) -> None:
     async with db.session() as s:
         await add_user(s, 1)
-        m = await add_meal(s, 1, datetime(2026, 12, 10, 9, 0), message_id=55)
-        m.source_message_ids = "55,56,57"
+        await add_meal(s, 1, datetime(2026, 12, 10, 9, 0), message_id=55)
         await repo.add_joke(s, 1, "жарт")
+        await repo.add_weight(s, 1, 100.0)
         await s.commit()
-        assert (await repo.find_meal_by_message(s, -100, 56)).id == m.id
-        assert await repo.find_meal_by_message(s, -100, 5) is None
         assert await repo.forget_user(s, 1)
         await s.commit()
         assert await repo.get_user(s, 1) is None
         assert await repo.recent_jokes(s, 1, 10) == []
+        assert await repo.weights(s, 1) == []
 
 
 async def test_jokes_are_capped(db) -> None:

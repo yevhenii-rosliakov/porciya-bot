@@ -9,7 +9,7 @@ from datetime import date, datetime
 from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from .models import DailySummary, Joke, Meal, User
+from .models import ChatAnnouncement, DailySummary, Joke, Meal, User, WeightEntry, utcnow
 
 JOKES_KEEP_PER_USER = 50
 
@@ -79,7 +79,7 @@ async def forget_user(session: AsyncSession, user_id: int) -> bool:
     user = await session.get(User, user_id)
     if user is None:
         return False
-    for model in (Meal, DailySummary, Joke):
+    for model in (Meal, DailySummary, Joke, WeightEntry):
         await session.execute(delete(model).where(model.user_id == user_id))
     await session.delete(user)
     await session.flush()
@@ -93,18 +93,6 @@ async def add_meal(session: AsyncSession, meal: Meal) -> Meal:
     session.add(meal)
     await session.flush()
     return meal
-
-
-async def find_meal_by_message(session: AsyncSession, chat_id: int, message_id: int) -> Meal | None:
-    needle = f"%,{message_id},%"
-    stmt = (
-        select(Meal)
-        .where(Meal.chat_id == chat_id)
-        .where(("," + Meal.source_message_ids + ",").like(needle))
-        .order_by(Meal.id.desc())
-        .limit(1)
-    )
-    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def delete_meal(session: AsyncSession, meal_id: int) -> None:
@@ -181,3 +169,41 @@ async def add_joke(session: AsyncSession, user_id: int, joke: str) -> None:
             .offset(JOKES_KEEP_PER_USER)
         )
         await session.execute(delete(Joke).where(Joke.id.in_(old_ids)))
+
+
+# --- weights -------------------------------------------------------------------------------
+
+
+async def add_weight(session: AsyncSession, user_id: int, kg: float) -> WeightEntry:
+    row = WeightEntry(user_id=user_id, kg=kg)
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def weights(session: AsyncSession, user_id: int) -> list[WeightEntry]:
+    """All weigh-ins of a user, oldest first (a handful per user, so no paging)."""
+    stmt = (
+        select(WeightEntry)
+        .where(WeightEntry.user_id == user_id)
+        .order_by(WeightEntry.recorded_at, WeightEntry.id)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+# --- changelog announcements ---------------------------------------------------------------
+
+
+async def announced_version(session: AsyncSession, chat_id: int) -> str | None:
+    row = await session.get(ChatAnnouncement, chat_id)
+    return row.version if row else None
+
+
+async def set_announced_version(session: AsyncSession, chat_id: int, version: str) -> None:
+    row = await session.get(ChatAnnouncement, chat_id)
+    if row is None:
+        session.add(ChatAnnouncement(chat_id=chat_id, version=version))
+    else:
+        row.version = version
+        row.announced_at = utcnow()
+    await session.flush()

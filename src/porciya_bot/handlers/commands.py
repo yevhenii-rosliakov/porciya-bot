@@ -12,14 +12,12 @@ from ..config import Settings
 from ..db import repo, stats
 from ..db.models import User, utcnow
 from ..db.repo import Database
-from ..formatting import format_today
+from ..formatting import format_profile, format_today, format_weight
 from ..i18n import t
-from ..meal_buffer import BufferedMeal
-from ..pipeline import MealPipeline
-from .photos import photo_item_from_message
+from ..profile import clean_text, parse_age, parse_weight, weight_change
 
 
-def build_router(settings: Settings, db: Database, pipeline: MealPipeline) -> Router:
+def build_router(settings: Settings, db: Database) -> Router:
     router = Router(name="commands")
     lang = settings.default_language
 
@@ -72,27 +70,74 @@ def build_router(settings: Settings, db: Database, pipeline: MealPipeline) -> Ro
             await session.commit()
         await message.reply(t("forgetme.done" if deleted else "forgetme.nothing", lang))
 
-    @router.message(Command("review"))
-    async def cmd_review(message: Message) -> None:
-        target = message.reply_to_message
-        item = photo_item_from_message(target) if target else None
-        if target is None or item is None or target.from_user is None:
-            await message.reply(t("review.usage", lang))
+    # --- profile ---------------------------------------------------------------------------
+
+    @router.message(Command("profile"))
+    async def cmd_profile(message: Message) -> None:
+        if message.from_user is None:
             return
         async with db.session() as session:
-            existing = await repo.find_meal_by_message(session, message.chat.id, target.message_id)
-        meal = BufferedMeal(
-            chat_id=message.chat.id,
-            user_id=target.from_user.id,
-            first_name=target.from_user.first_name,
-            username=target.from_user.username,
-            items=[item],
-            first_at=0.0,
+            user = await ensure_user(session, message)
+            entries = await repo.weights(session, user.id)
+            await session.commit()
+        await message.reply(format_profile(user, entries, lang))
+
+    @router.message(Command("age"))
+    async def cmd_age(message: Message, command: CommandObject) -> None:
+        if message.from_user is None:
+            return
+        age = parse_age(command.args)
+        if age is None:
+            await message.reply(t("profile.age_usage", lang))
+            return
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            user.age = age
+            await session.commit()
+        await message.reply(t("profile.saved", lang))
+
+    async def set_text_field(message: Message, command: CommandObject, field: str) -> None:
+        if message.from_user is None:
+            return
+        raw = (command.args or "").strip()
+        if not raw:
+            await message.reply(t(f"profile.{field}_usage", lang))
+            return
+        value = None if raw == "-" else clean_text(raw)
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            setattr(user, field, value)
+            await session.commit()
+        await message.reply(t("profile.cleared" if value is None else "profile.saved", lang))
+
+    @router.message(Command("activity"))
+    async def cmd_activity(message: Message, command: CommandObject) -> None:
+        await set_text_field(message, command, "activity")
+
+    @router.message(Command("about"))
+    async def cmd_about(message: Message, command: CommandObject) -> None:
+        await set_text_field(message, command, "about")
+
+    @router.message(Command("weight"))
+    async def cmd_weight(message: Message, command: CommandObject) -> None:
+        if message.from_user is None:
+            return
+        kg = parse_weight(command.args)
+        if kg is None:
+            await message.reply(t("weight.usage", lang))
+            return
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            await repo.add_weight(session, user.id, kg)
+            entries = await repo.weights(session, user.id)
+            await session.commit()
+        change = weight_change(entries)
+        assert change is not None
+        prev_date = (
+            entries[-2].recorded_at.replace(tzinfo=UTC).astimezone(settings.tz).date()
+            if len(entries) >= 2
+            else None
         )
-        await pipeline.process(
-            meal,
-            replace_meal_id=existing.id if existing else None,
-            eaten_at=existing.eaten_at if existing else None,
-        )
+        await message.reply(format_weight(change, prev_date, lang))
 
     return router
