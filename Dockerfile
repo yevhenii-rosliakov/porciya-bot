@@ -31,6 +31,7 @@ COPY --from=build /app/.venv /app/.venv
 COPY locales ./locales
 COPY prompts ./prompts
 COPY migrations ./migrations
+COPY changelog.yaml ./
 COPY alembic.ini ./
 
 ENV PATH="/app/.venv/bin:$PATH" \

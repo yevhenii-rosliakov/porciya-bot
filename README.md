@@ -15,21 +15,49 @@ The bot also counts calories: each dish's kcal and macros, plus today's running 
 1. Someone posts 1–4 images: an album, or separate photos within `MEAL_WINDOW_SECONDS`
    (default 60 s). The bot waits `DEBOUNCE_SECONDS` (5 s) after the last photo and then
    treats them as one meal. The caption goes to the model as the user's notes.
-2. One Claude call per meal. The model works out which image is the food and which is the
-   screenshot, and returns structured JSON (`kind`, `dish`, `kcal`, macros, `macros_source`,
-   `health_score`, `is_junk`, `portion_vs_logged`, `reply_text`, `joke`).
-   - No screenshot: the model estimates the macros from the photo.
-   - A screenshot of the whole day's totals: saved as that day's **daily summary**, which
-     replaces the sum of meals for that day. If it's posted before `SUMMARY_CUTOFF_HOUR`
-     (04:00), it counts for the previous day.
-   - A screenshot with no food photo: the bot asks for the photo and saves nothing.
+2. Each meal goes through a few small Claude calls, each on the model configured for its task
+   (see [Models per task](#models-per-task)):
+   1. **classify** labels every image: food photo, macro screenshot of one meal, screenshot of
+      the whole day's totals, or other.
+   2. **extract** reads the numbers off any screenshot into strict JSON (kcal, protein, fat,
+      carbs, confidence). If the answer is invalid or below `EXTRACT_MIN_CONFIDENCE`, it is
+      retried once on `MODEL_EXTRACT_FALLBACK`.
+   3. Then one of:
+      - **review** — there's a food photo. The model rates the plate and compares it with the
+        logged numbers (portion size, hidden fats and sauces, mismatches). With a screenshot
+        the logged numbers are stored; without one, the model's estimate. If extraction gave
+        up, the reviewer gets the screenshot and reads it itself.
+      - **summary** — only a whole-day screenshot. Saved as that day's **daily summary**,
+        which replaces the sum of meals for that day, and the day gets roasted. If it's posted
+        before `SUMMARY_CUTOFF_HOUR` (04:00), it counts for the previous day.
+      - **reply** — not food, or a meal screenshot without the food photo: a short reply
+        (asking for the photo, in the second case). Nothing is saved.
 3. The bot replies with the review (a score out of 10, what's wrong with the plate, what to
-   swap), plus a line of numbers and today's running total.
+   swap, the kcal and today's running total), written entirely by the model.
 4. A photo sent after the review but still inside the window (for example, the screenshot 20 s
    after the food) re-analyses the meal with all its images. The stored meal is replaced and
    the review is edited in place.
 
-The persona and its limits are in [`prompts/review.md`](prompts/review.md). It never jokes about
+## Talking to the bot
+
+- **Profile.** Everyone can tell the bot their age (`/age`), daily activity (`/activity`),
+  anything else about themselves (`/about`: goals, restrictions…) and weight (`/weight`).
+  All of it goes to Claude with every review and chat reply, so the daily need and the roast
+  fit the person. `/profile` shows what the bot knows.
+- **Weight.** `/weight 102` saves a weigh-in and prints the change in kg and % since the
+  previous one, and since the first one.
+- **Replies and mentions.** Reply to one of the bot's messages, or mention `@yourbot` in a
+  message, and Claude answers it (prompt: [`prompts/chat.md`](prompts/chat.md)). If the
+  mention is itself a reply to a friend's message, that message is passed along too. Replies
+  between people are ignored. In a private chat every text message gets an answer.
+  Chat replies have their own `RATE_LIMIT_PER_HOUR` budget.
+- **What's new.** On startup the bot posts the notes from [`changelog.yaml`](changelog.yaml)
+  to each group in `ALLOWED_CHAT_IDS` that hasn't seen the newest release yet. The last
+  announced version is stored per chat, so a plain restart posts nothing. **Add an entry at
+  the top of `changelog.yaml` with every release** that users should hear about.
+
+The persona and its limits are in [`prompts/persona.md`](prompts/persona.md), shared by
+every task that writes to the chat; each task has its own prompt next to it. It never jokes about
 health conditions, never suggests extreme restriction, and turns kind when the caption says
 the person feels bad. The roast is always at full strength. The bot sends each user's
 recent jokes to the model so it doesn't repeat itself.
@@ -50,7 +78,11 @@ recent jokes to the model so it doesn't repeat itself.
 | Command | What it does |
 |---|---|
 | `/today` | Today's kcal and macros |
-| `/review` | Reply to a photo with this to re-evaluate it; the stored meal is replaced |
+| `/weight 102` | Save your weight; prints the change since last time and since the start |
+| `/age 32` | Your age |
+| `/activity …` | Your daily activity, free text (`/activity -` clears it) |
+| `/about …` | Anything about yourself: goals, restrictions (`/about -` clears it) |
+| `/profile` | What the bot knows about you |
 | `/chatid` | Show the chat ID |
 | `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
 | `/help` | Help |
@@ -63,10 +95,16 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | — | required |
 | `ANTHROPIC_API_KEY` | — | required |
-| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | |
-| `MAX_TOKENS` | `2000` | Output cap per review. Raise it if you see `stop_reason=max_tokens` in logs |
-| `ANTHROPIC_EFFORT` | `medium` | `low`…`max`; medium gives the model room to come up with jokes that land |
-| `ANTHROPIC_FALLBACKS` | `true` | Server-side refusal fallback (`fallbacks: "default"`) |
+| `MODEL_CLASSIFY` | `claude-haiku-5-5` | see [Models per task](#models-per-task) |
+| `MODEL_EXTRACT` | `claude-haiku-5-5` | |
+| `MODEL_EXTRACT_FALLBACK` | `claude-sonnet-5-5` | one retry when extraction fails |
+| `EXTRACT_MIN_CONFIDENCE` | `0.7` | extraction below this is retried on the fallback model |
+| `MODEL_REVIEW` | `claude-sonnet-5-5` | |
+| `MODEL_SUMMARY` | `claude-sonnet-5-5` | |
+| `MODEL_REPLY` | `claude-haiku-5-5` | |
+| `MAX_TOKENS` | `2000` | Output cap for review/summary/reply. Raise it if you see `stop_reason=max_tokens` in logs |
+| `ANTHROPIC_EFFORT` | `medium` | Effort for review/summary/reply, `low`…`max`; medium gives the model room to come up with jokes that land. Classify/extract always run at `low` |
+| `ANTHROPIC_FALLBACKS` | `true` | Server-side refusal fallback (`fallbacks: "default"`), sent only to models that support it (not Haiku) |
 | `ANTHROPIC_MAX_RETRIES` | `4` | SDK retries with exponential backoff on 429/5xx/network errors |
 | `ALLOWED_CHAT_IDS` | empty | comma-separated group IDs |
 | `ALLOW_PRIVATE` | `false` | |
@@ -80,6 +118,34 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `HEALTH_PORT` | `8080` | `/healthz` (process alive), `/readyz` (DB reachable, polling started, `getMe` ok) |
 
 The logs never include image data, secrets or full model output. Images are never saved.
+
+`ANTHROPIC_MODEL` is gone: set the `MODEL_*` variables instead (an old `ANTHROPIC_MODEL` is
+ignored).
+
+### Models per task
+
+Every Claude call names a task, and `ModelRouter.get_model(task)` (in `llm.py`) maps it to the
+model from config. No other code names a model.
+
+| Task | Setting | Default | What it does |
+|---|---|---|---|
+| classify | `MODEL_CLASSIFY` | Haiku | label each image of a meal |
+| extract | `MODEL_EXTRACT` → `MODEL_EXTRACT_FALLBACK` | Haiku → Sonnet | screenshot numbers to strict JSON |
+| review | `MODEL_REVIEW` | Sonnet | rate the plate against the logged macros, roast |
+| summary | `MODEL_SUMMARY` | Sonnet | roast a whole-day summary screenshot |
+| reply | `MODEL_REPLY` | Haiku | not-food replies, replies to the bot, @mentions |
+
+In Helm these are `config.models.*` and `config.extractMinConfidence`.
+
+Each call is logged as `claude call` with `task`, `model`, `served_by` (differs after a refusal
+fallback), `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+`latency_ms` and `stop_reason`, so you can sum tokens per model and price them, e.g.:
+
+```bash
+kubectl logs deploy/porciya-bot | jq -s 'map(select(.msg=="claude call"))
+  | group_by(.model) | map({model: .[0].model, calls: length,
+    input: (map(.input_tokens) | add), output: (map(.output_tokens) | add)})'
+```
 
 ## Run locally
 
@@ -169,14 +235,19 @@ src/porciya_bot/
   config.py        pydantic-settings
   i18n.py          t("key", **kwargs) over locales/*.yaml
   meal_buffer.py   groups photos into meals (albums, window, debounce, revisions)
-  analyzer.py      Claude call, JSON schema, validation, retry/fallback
+  llm.py           per-task model routing, the API call, usage/latency logging
+  analyzer.py      the tasks: classify, extract, review, summary, reply; schemas, validation
   pipeline.py      download → analyze → store → reply
-  handlers/        photos.py, commands.py
+  chat.py          answers replies to the bot and @mentions
+  profile.py       profile payload for Claude, weight-change maths
+  changelog.py     posts "what's new" once per release
+  handlers/        photos.py, commands.py, chat.py
   db/              models.py, repo.py, stats.py
   health.py, access.py, ratelimit.py, formatting.py, backup.py, migrate.py
 migrations/        Alembic
 locales/uk.yaml    all user-facing strings
-prompts/           review.md (plate assessment + persona)
+prompts/           persona.md (shared persona and limits) + one prompt per task
+changelog.yaml     release notes posted to the groups
 charts/porciya-bot Helm chart
 ```
 

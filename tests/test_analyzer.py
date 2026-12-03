@@ -3,29 +3,39 @@ from __future__ import annotations
 import pytest
 
 from porciya_bot.analyzer import (
-    ANALYSIS_SCHEMA,
-    AnalysisContext,
+    DAY_SCHEMA,
+    REVIEW_SCHEMA,
     Analyzer,
     AnalyzerError,
+    ChatContext,
+    DayReview,
     ImageData,
-    MealAnalysis,
+    MealContext,
+    MealReview,
+    Prompts,
+)
+from porciya_bot.llm import LLMClient, ModelRouter
+
+from .conftest import ROOT
+from .fakes_anthropic import (
+    FakeClient,
+    api_error,
+    classify_json,
+    extract_json,
+    review_json,
+    text_response,
 )
 
-from .fakes_anthropic import FakeClient, analysis_json, api_error, text_response
+HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
 
 
-def make_analyzer(responses: list) -> tuple[Analyzer, FakeClient]:
+def make_analyzer(settings, responses: list) -> tuple[Analyzer, FakeClient]:
     client = FakeClient(responses)
-    analyzer = Analyzer(
-        client,  # type: ignore[arg-type]
-        model="claude-sonnet-5-5",
-        max_tokens=800,
-        system_prompt="SYSTEM",
-    )
-    return analyzer, client
+    llm = LLMClient(client, ModelRouter(settings))  # type: ignore[arg-type]
+    return Analyzer(llm, Prompts.load(ROOT / "prompts"), min_confidence=0.7), client
 
 
-CTX = AnalysisContext(
+CTX = MealContext(
     language="українська",
     first_name="Оля",
     local_time="2026-12-02 13:00",
@@ -36,68 +46,130 @@ CTX = AnalysisContext(
 IMAGES = [ImageData("AAAA", "image/jpeg"), ImageData("BBBB", "image/png")]
 
 
-async def test_parses_structured_output_and_sends_images() -> None:
-    analyzer, client = make_analyzer([text_response(analysis_json())])
-    result = await analyzer.analyze(IMAGES, CTX)
-    assert result.ok and result.analysis is not None
-    assert result.analysis.kind == "meal"
-    assert result.analysis.kcal == 850
-    call = client.messages.calls[0]
-    assert call["model"] == "claude-sonnet-5-5"
-    assert call["max_tokens"] == 800
-    assert call["output_config"]["format"] == {"type": "json_schema", "schema": ANALYSIS_SCHEMA}
-    content = call["messages"][0]["content"]
-    assert [c["type"] for c in content] == ["image", "image", "text"]
-    assert content[1]["source"]["media_type"] == "image/png"
-    assert "боком у двері" in content[2]["text"]
-    assert "1500" in content[2]["text"]
-    assert call["fallbacks"] == "default"
-
-
-async def test_invalid_json_retries_once_then_succeeds() -> None:
+async def test_classify_on_haiku(settings) -> None:
     analyzer, client = make_analyzer(
-        [text_response("not json"), text_response(analysis_json(kind="daily_summary"))]
+        settings, [text_response(classify_json("food_photo", "meal_screenshot"))]
     )
-    result = await analyzer.analyze(IMAGES, CTX)
-    assert result.analysis is not None and result.analysis.kind == "daily_summary"
+    assert await analyzer.classify(IMAGES) == {0: "food_photo", 1: "meal_screenshot"}
+    call = client.messages.calls[0]
+    assert call["model"] == HAIKU
+    assert call["output_config"]["effort"] == "low"
+    assert "fallbacks" not in call  # Haiku has no server-side fallback
+
+
+async def test_classify_unusable_returns_none(settings) -> None:
+    analyzer, _ = make_analyzer(settings, [text_response(classify_json("food_photo"))])
+    assert await analyzer.classify(IMAGES) is None  # one label for two images
+
+
+async def test_extract_confident_haiku_answer_is_used(settings) -> None:
+    analyzer, client = make_analyzer(settings, [text_response(extract_json(kcal=640))])
+    macros = await analyzer.extract(IMAGES[:1], "meal")
+    assert macros is not None and macros.kcal == 640
+    assert [c["model"] for c in client.messages.calls] == [HAIKU]
+
+
+@pytest.mark.parametrize(
+    "first", [text_response("not json"), text_response(extract_json(confidence=0.4))]
+)
+async def test_extract_retries_once_on_sonnet(settings, first) -> None:
+    analyzer, client = make_analyzer(settings, [first, text_response(extract_json(kcal=700))])
+    macros = await analyzer.extract(IMAGES[:1], "day")
+    assert macros is not None and macros.kcal == 700
+    assert [c["model"] for c in client.messages.calls] == [HAIKU, SONNET]
+    assert client.messages.calls[1]["fallbacks"] == "default"
+
+
+async def test_extract_gives_up_after_fallback(settings) -> None:
+    analyzer, client = make_analyzer(
+        settings,
+        [text_response(extract_json(confidence=0.3)), text_response(extract_json(confidence=0.5))],
+    )
+    assert await analyzer.extract(IMAGES[:1], "meal") is None
     assert len(client.messages.calls) == 2
 
 
-async def test_invalid_twice_falls_back_to_plain_reply() -> None:
-    analyzer, client = make_analyzer(
-        [
-            text_response('{"kind": "pizza"}'),
-            text_response("{}", stop_reason="max_tokens"),
-            text_response("Смачного, але це не JSON 🙂"),
-        ]
-    )
-    result = await analyzer.analyze(IMAGES, CTX)
-    assert not result.ok
-    assert result.fallback_text == "Смачного, але це не JSON 🙂"
-    assert "format" not in client.messages.calls[2].get("output_config", {})
+async def test_review_on_sonnet_with_context(settings) -> None:
+    analyzer, client = make_analyzer(settings, [text_response(review_json())])
+    ctx = MealContext(**{**CTX.__dict__, "logged_macros": {"kcal": 600}})
+    result = await analyzer.review(IMAGES[:1], ctx)
+    assert isinstance(result.review, MealReview) and result.review.kcal == 850
+    call = client.messages.calls[0]
+    assert call["model"] == SONNET
+    assert call["output_config"]["format"]["schema"] == REVIEW_SCHEMA
+    assert call["output_config"]["effort"] == "medium"
+    assert call["fallbacks"] == "default"
+    system = call["system"][0]["text"]
+    assert "Порція" in system and "розбір тарілки" in system
+    prompt = call["messages"][0]["content"][-1]["text"]
+    assert '"logged_macros_from_screenshot"' in prompt and "<caption>" in prompt
 
 
-async def test_refusal_skips_retry_and_returns_empty() -> None:
+async def test_review_reads_unread_screenshots_itself(settings) -> None:
+    analyzer, client = make_analyzer(settings, [text_response(review_json())])
+    await analyzer.review(IMAGES[:1], CTX, unread_screenshots=IMAGES[1:])
+    content = client.messages.calls[0]["messages"][0]["content"]
+    assert [b["type"] for b in content] == ["image", "text", "image", "text"]
+
+
+async def test_review_invalid_twice_falls_back_to_plain_text(settings) -> None:
     analyzer, client = make_analyzer(
-        [text_response("", stop_reason="refusal"), text_response("", stop_reason="refusal")]
+        settings, [text_response("nope"), text_response("nope"), text_response("Ну таке 🙂")]
     )
-    result = await analyzer.analyze(IMAGES, CTX)
+    result = await analyzer.review(IMAGES[:1], CTX)
+    assert not result.ok and result.fallback_text == "Ну таке 🙂"
+    assert "output_config" not in client.messages.calls[2] or (
+        "format" not in client.messages.calls[2]["output_config"]
+    )
+
+
+async def test_refusal_skips_retry(settings) -> None:
+    analyzer, client = make_analyzer(
+        settings, [text_response("", stop_reason="refusal"), text_response("", "refusal")]
+    )
+    result = await analyzer.review(IMAGES[:1], CTX)
     assert not result.ok and result.fallback_text is None
-    assert len(client.messages.calls) == 2  # structured once + plain fallback
+    assert len(client.messages.calls) == 2
 
 
-async def test_api_error_raises_analyzer_error() -> None:
-    analyzer, _ = make_analyzer([api_error(529)])
-    with pytest.raises(AnalyzerError):
-        await analyzer.analyze(IMAGES, CTX)
-
-
-def test_model_clamps_and_rounds() -> None:
-    a = MealAnalysis.model_validate_json(
-        analysis_json(kcal=512.6, protein_g=-3, health_score=14, reply_text="  ok  ")
+async def test_summary_on_sonnet(settings) -> None:
+    analyzer, client = make_analyzer(
+        settings, [text_response('{"health_score": 12, "reply_text": " День ", "joke": ""}')]
     )
-    assert (a.kcal, a.protein_g, a.health_score, a.reply_text) == (513, 0, 10, "ok")
+    result = await analyzer.summarize_day(IMAGES[:1], CTX)
+    assert isinstance(result.review, DayReview)
+    assert (result.review.health_score, result.review.reply_text) == (10, "День")
+    call = client.messages.calls[0]
+    assert call["model"] == SONNET and call["output_config"]["format"]["schema"] == DAY_SCHEMA
 
 
-def test_schema_matches_model_fields() -> None:
-    assert set(ANALYSIS_SCHEMA["required"]) == set(MealAnalysis.model_fields)
+async def test_short_reply_and_chat_on_haiku(settings) -> None:
+    analyzer, client = make_analyzer(settings, [text_response("Це кіт."), text_response("Ага")])
+    ctx = MealContext(**{**CTX.__dict__, "situation": "not_food"})
+    assert await analyzer.short_reply(IMAGES[:1], ctx) == "Це кіт."
+    assert client.messages.calls[0]["model"] == HAIKU
+    assert (
+        '"situation": "not_food"' in client.messages.calls[0]["messages"][0]["content"][-1]["text"]
+    )
+    chat = ChatContext(language="українська", first_name="Оля", local_time="t", text="привіт")
+    assert await analyzer.chat(chat) == "Ага"
+    assert client.messages.calls[1]["model"] == HAIKU
+    assert "відповідь у чаті" in client.messages.calls[1]["system"][0]["text"]
+
+
+async def test_api_error_raises(settings) -> None:
+    analyzer, _ = make_analyzer(settings, [api_error(529)])
+    with pytest.raises(AnalyzerError):
+        await analyzer.classify(IMAGES)
+
+
+def test_models_clamp_and_round() -> None:
+    r = MealReview.model_validate(
+        {"kcal": 512.6, "protein_g": -3, "health_score": 14, "reply_text": " ok "}
+    )
+    assert (r.kcal, r.protein_g, r.health_score, r.reply_text) == (513, 0, 10, "ok")
+
+
+def test_schemas_match_models() -> None:
+    assert set(REVIEW_SCHEMA["properties"]) == set(MealReview.model_fields)
+    assert set(DAY_SCHEMA["properties"]) == set(DayReview.model_fields)

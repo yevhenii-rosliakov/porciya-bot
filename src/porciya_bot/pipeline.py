@@ -19,10 +19,14 @@ from aiogram.types import ReplyParameters
 
 from .analyzer import (
     SUPPORTED_MEDIA_TYPES,
-    AnalysisContext,
     Analyzer,
     AnalyzerError,
+    DayReview,
     ImageData,
+    Macros,
+    MealContext,
+    MealReview,
+    ReviewResult,
 )
 from .config import Settings
 from .db import repo, stats
@@ -30,6 +34,7 @@ from .db.models import Meal, utcnow
 from .db.repo import Database
 from .i18n import t
 from .meal_buffer import BufferedMeal
+from .profile import profile_payload
 from .ratelimit import RateLimiter
 
 log = logging.getLogger(__name__)
@@ -44,6 +49,18 @@ def _is_parse_error(e: Exception) -> bool:
 
 def strip_html(text: str) -> str:
     return html.unescape(_TAG_RE.sub("", text))
+
+
+@dataclass
+class _Outcome:
+    """What one meal turned out to be, and the reply for it."""
+
+    kind: str  # meal | daily_summary | not_food | screenshot_without_photo | unreadable
+    result: ReviewResult | None = None
+    macros: Macros | None = None
+    # A macro screenshot was part of the meal (read by extraction or by the reviewer).
+    had_screenshot: bool = False
+    text: str | None = None
 
 
 @dataclass
@@ -150,22 +167,14 @@ class MealPipeline:
 
     # ------------------------------------------------------------------ main entry
 
-    async def process(
-        self,
-        meal: BufferedMeal,
-        *,
-        replace_meal_id: int | None = None,
-        eaten_at: datetime | None = None,
-    ) -> None:
-        """Analyse a meal. ``replace_meal_id``/``eaten_at`` are used by /review."""
+    async def process(self, meal: BufferedMeal) -> None:
+        """Analyse a meal (or a revision of one, which replaces the earlier result)."""
         self._prune()
         lock = self._locks.setdefault(meal.token, asyncio.Lock())
         async with lock:
-            await self._process_locked(meal, replace_meal_id, eaten_at)
+            await self._process_locked(meal)
 
-    async def _process_locked(
-        self, meal: BufferedMeal, replace_meal_id: int | None, eaten_at: datetime | None
-    ) -> None:
+    async def _process_locked(self, meal: BufferedMeal) -> None:
         s = self.settings
         lang = s.default_language
         chat_id = meal.chat_id
@@ -193,9 +202,9 @@ class MealPipeline:
             await self.send_html(chat_id, t("errors.unsupported_image", lang), reply_to=reply_to)
             return
 
-        now_utc = eaten_at or utcnow()
+        now_utc = utcnow()
         now_local = now_utc.replace(tzinfo=UTC).astimezone(s.tz)
-        replaced_id = replace_meal_id or (prev.meal_id if prev else None)
+        replaced_id = prev.meal_id if prev else None
 
         async with self.db.session() as session:
             user = await repo.upsert_user(
@@ -210,13 +219,13 @@ class MealPipeline:
                 session, user.id, now_local.date(), s.tz, exclude_meal_id=replaced_id
             )
             jokes = await repo.recent_jokes(session, user.id, s.joke_history_size)
+            profile = profile_payload(user, await repo.weights(session, user.id))
             await session.commit()
 
-        ctx = AnalysisContext(
+        ctx = MealContext(
             language=t("language_name", lang),
             first_name=meal.first_name,
             local_time=now_local.strftime("%Y-%m-%d %H:%M (%A)"),
-            summary_date=self.summary_day(now_local).isoformat(),
             caption=meal.caption,
             today_before={
                 "kcal": before.kcal,
@@ -227,29 +236,44 @@ class MealPipeline:
                 "from_daily_summary_screenshot": before.source == "summary",
             },
             recent_jokes=jokes,
+            profile=profile,
         )
 
         try:
-            result = await self.analyzer.analyze(images, ctx)
+            outcome = await self._analyze(images, ctx, now_local, lang)
         except AnalyzerError as e:
             log.error("analysis failed", extra={"chat_id": chat_id, "err": str(e)})
             await self.send_html(chat_id, t("errors.api", lang), reply_to=reply_to)
             return
 
         edit_id = prev.reply_message_id if prev else None
-        if not result.ok:
-            text = result.fallback_text or t("errors.unparsed", lang)
-            reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
-            self._state[meal.token] = _MealState(
-                prev.meal_id if prev else None, reply_id, time.monotonic()
+        prev_meal_id = prev.meal_id if prev else None
+        result = outcome.result
+        if result is None or not result.ok:
+            # Nothing to store: a short reply, an unreadable screenshot, or a review that
+            # came back as plain text.
+            text = outcome.text or (result.fallback_text if result else None)
+            reply_id = await self.send_html(
+                chat_id, text or t("errors.unparsed", lang), reply_to=reply_to, edit_id=edit_id
             )
+            self._state[meal.token] = _MealState(prev_meal_id, reply_id, time.monotonic())
+            log.info("meal processed", extra={"chat_id": chat_id, "kind": outcome.kind})
             return
 
-        a = result.analysis
-        assert a is not None
-        stored_meal_id: int | None = prev.meal_id if prev else None
+        review = result.review
+        stored_meal_id = prev_meal_id
         async with self.db.session() as session:
-            if a.kind == "meal":
+            if isinstance(review, MealReview):
+                numbers = (
+                    outcome.macros.as_dict()
+                    if outcome.macros
+                    else {
+                        "kcal": review.kcal,
+                        "protein_g": review.protein_g,
+                        "fat_g": review.fat_g,
+                        "carbs_g": review.carbs_g,
+                    }
+                )
                 if replaced_id:
                     await repo.delete_meal(session, replaced_id)
                 row = await repo.add_meal(
@@ -260,47 +284,83 @@ class MealPipeline:
                         message_id=meal.first_message_id,
                         source_message_ids=",".join(str(m) for m in meal.message_ids),
                         eaten_at=now_utc,
-                        dish=a.dish[:256],
-                        kcal=a.kcal,
-                        protein_g=a.protein_g,
-                        fat_g=a.fat_g,
-                        carbs_g=a.carbs_g,
-                        macros_source=a.macros_source,
-                        health_score=a.health_score,
-                        is_junk=a.is_junk,
+                        dish=review.dish[:256],
+                        **numbers,
+                        macros_source="screenshot" if outcome.had_screenshot else "estimate",
+                        health_score=review.health_score,
+                        is_junk=review.is_junk,
                         kind="meal",
                     ),
                 )
                 stored_meal_id = row.id
-                await repo.add_joke(session, meal.user_id, a.joke)
-            elif a.kind == "daily_summary":
-                day = self.summary_day(now_local)
+            elif isinstance(review, DayReview) and outcome.macros is not None:
                 await repo.upsert_daily_summary(
                     session,
                     user_id=meal.user_id,
-                    day=day,
-                    kcal=a.kcal,
-                    protein_g=a.protein_g,
-                    fat_g=a.fat_g,
-                    carbs_g=a.carbs_g,
+                    day=self.summary_day(now_local),
+                    **outcome.macros.as_dict(),
                     source="screenshot",
                 )
-                await repo.add_joke(session, meal.user_id, a.joke)
+            assert review is not None
+            await repo.add_joke(session, meal.user_id, review.joke)
             await session.commit()
 
-        reply_id = await self.send_html(chat_id, a.reply_text, reply_to=reply_to, edit_id=edit_id)
-        if stored_meal_id and reply_id and a.kind == "meal":
+        reply_id = await self.send_html(
+            chat_id, review.reply_text, reply_to=reply_to, edit_id=edit_id
+        )
+        if outcome.kind == "meal" and stored_meal_id and reply_id:
             async with self.db.session() as session:
                 row = await session.get(Meal, stored_meal_id)
                 if row is not None:
                     row.reply_message_id = reply_id
                     await session.commit()
-        self._state[meal.token] = _MealState(
-            stored_meal_id if a.kind == "meal" else (prev.meal_id if prev else None),
-            reply_id,
-            time.monotonic(),
-        )
+        self._state[meal.token] = _MealState(stored_meal_id, reply_id, time.monotonic())
         log.info(
             "meal processed",
-            extra={"chat_id": chat_id, "kind": a.kind, "images": len(images), "rev": meal.revision},
+            extra={
+                "chat_id": chat_id,
+                "kind": outcome.kind,
+                "images": len(images),
+                "rev": meal.revision,
+            },
         )
+
+    async def _analyze(
+        self, images: list[ImageData], ctx: MealContext, now_local: datetime, lang: str
+    ) -> _Outcome:
+        """classify → (extract) → review / day summary / short reply."""
+        roles = await self.analyzer.classify(images)
+        if roles is None:
+            # Classification unusable: treat everything as the meal and let the reviewer,
+            # which sees all the images, sort it out.
+            roles = dict.fromkeys(range(len(images)), "food_photo")
+
+        def having(role: str) -> list[ImageData]:
+            return [img for i, img in enumerate(images) if roles[i] == role]
+
+        food, meal_screens, day_screens = (
+            having("food_photo"),
+            having("meal_screenshot"),
+            having("day_screenshot"),
+        )
+
+        if food:
+            macros = await self.analyzer.extract(meal_screens, "meal") if meal_screens else None
+            ctx.logged_macros = macros.as_dict() if macros else None
+            result = await self.analyzer.review(
+                food, ctx, unread_screenshots=meal_screens if macros is None else None
+            )
+            return _Outcome("meal", result, macros, had_screenshot=bool(meal_screens))
+
+        if day_screens:
+            macros = await self.analyzer.extract(day_screens, "day")
+            if macros is None:
+                return _Outcome("unreadable", text=t("errors.unreadable_screenshot", lang))
+            ctx.logged_macros = macros.as_dict()
+            ctx.summary_date = self.summary_day(now_local).isoformat()
+            result = await self.analyzer.summarize_day(day_screens, ctx)
+            return _Outcome("daily_summary", result, macros, had_screenshot=True)
+
+        ctx.situation = "screenshot_without_photo" if meal_screens else "not_food"
+        text = await self.analyzer.short_reply(images, ctx)
+        return _Outcome(ctx.situation, text=text)

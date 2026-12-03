@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from aiogram.types import Chat, Message, MessageEntity, User
+
+from porciya_bot.analyzer import Analyzer, Prompts
+from porciya_bot.chat import (
+    BotIdentity,
+    ChatResponder,
+    is_reply_to_bot,
+    mentions_bot,
+    strip_mention,
+)
+from porciya_bot.db import repo
+from porciya_bot.llm import LLMClient, ModelRouter
+from porciya_bot.pipeline import MealPipeline
+from porciya_bot.ratelimit import RateLimiter
+
+from .conftest import ROOT
+from .fakes_anthropic import FakeClient, api_error, text_response
+from .helpers import add_user
+
+ME = BotIdentity(id=999, username="PorciyaBot")
+CHAT = Chat(id=-100, type="supergroup")
+OLYA = User(id=7, is_bot=False, first_name="Оля")
+PETRO = User(id=8, is_bot=False, first_name="Петро")
+BOT = User(id=999, is_bot=True, first_name="Порція", username="PorciyaBot")
+
+
+def msg(text: str, *, user: User = OLYA, reply_to: Message | None = None, mid: int = 50) -> Message:
+    entities = []
+    if "@" in text:
+        start = text.index("@")
+        end = start + len(text[start:].split()[0])
+        entities.append(MessageEntity(type="mention", offset=start, length=end - start))
+    return Message(
+        message_id=mid,
+        date=datetime(2026, 12, 3, 12, 0),
+        chat=CHAT,
+        from_user=user,
+        text=text,
+        entities=entities or None,
+        reply_to_message=reply_to,
+    )
+
+
+def test_addressing_rules() -> None:
+    bot_review = msg("Бургер, 3/10", user=BOT, mid=10)
+    friend = msg("я поїв", user=PETRO, mid=11)
+    assert is_reply_to_bot(msg("та ну", reply_to=bot_review), ME)
+    assert not is_reply_to_bot(msg("та ну", reply_to=friend), ME)
+    assert not is_reply_to_bot(msg("та ну"), ME)
+    assert mentions_bot(msg("@porciyabot скільки білка в яйці?"), ME)
+    assert not mentions_bot(msg("@petro привіт"), ME)
+    assert not mentions_bot(msg("просто текст"), ME)
+    assert strip_mention("@PorciyaBot скільки?", ME) == "скільки?"
+
+
+def test_private_chat_is_always_addressed(db, settings) -> None:
+    responder = ChatResponder(None, db, None, settings, RateLimiter(1), None, ME)  # type: ignore[arg-type]
+    private = Message(
+        message_id=1,
+        date=datetime(2026, 12, 3),
+        chat=Chat(id=7, type="private"),
+        from_user=OLYA,
+        text="привіт",
+    )
+    assert responder.addressed_to_me(private)
+    assert not responder.addressed_to_me(msg("привіт"))
+
+
+def make_responder(fake_bot, db, settings, responses, limit=20):
+    client = FakeClient(responses)
+    analyzer = Analyzer(LLMClient(client, ModelRouter(settings)), Prompts.load(ROOT / "prompts"))  # type: ignore[arg-type]
+    pipeline = MealPipeline(fake_bot, db, analyzer, settings, RateLimiter(20))  # type: ignore[arg-type]
+    responder = ChatResponder(
+        fake_bot,  # type: ignore[arg-type]
+        db,
+        analyzer,
+        settings,
+        RateLimiter(limit),
+        pipeline,
+        ME,
+    )
+    return responder, client
+
+
+async def test_reply_to_bot_gets_answer_with_context(db, settings, fake_bot) -> None:
+    async with db.session() as s:
+        await add_user(s, 7, name="Оля")
+        u = await repo.get_user(s, 7)
+        u.about = "хочу скинути 10 кг"
+        await repo.add_weight(s, 7, 90.0)
+        await s.commit()
+    responder, client = make_responder(fake_bot, db, settings, [text_response("Ні, це 3/10.")])
+    bot_review = msg("Бургер, <b>3/10</b>", user=BOT, mid=10)
+    await responder.respond(msg("чого так мало?", reply_to=bot_review))
+
+    assert fake_bot.sent[0]["text"] == "Ні, це 3/10."
+    assert fake_bot.sent[0]["reply_parameters"].message_id == 50
+    call = client.messages.calls[0]
+    assert call["model"] == "claude-haiku-5-5"
+    assert "відповідь у чаті" in call["system"][0]["text"]
+    prompt = call["messages"][0]["content"][0]["text"]
+    assert "Бургер" in prompt and "чого так мало?" in prompt
+    assert "хочу скинути 10 кг" in prompt and '"weight_kg": 90.0' in prompt
+
+
+async def test_mention_includes_quoted_friend_message(db, settings, fake_bot) -> None:
+    responder, client = make_responder(fake_bot, db, settings, [text_response("Петро бреше.")])
+    friend = msg("я за день з'їв 1000 ккал", user=PETRO, mid=11)
+    await responder.respond(msg("@PorciyaBot це правда?", reply_to=friend))
+    prompt = client.messages.calls[0]["messages"][0]["content"][0]["text"]
+    assert "Петро" in prompt and "1000 ккал" in prompt and "це правда?" in prompt
+    assert "@PorciyaBot" not in prompt.split("<message>")[1]
+
+
+async def test_chat_api_error_and_rate_limit(db, settings, fake_bot) -> None:
+    responder, _ = make_responder(fake_bot, db, settings, [api_error()], limit=1)
+    await responder.respond(msg("@PorciyaBot привіт"))
+    await responder.respond(msg("@PorciyaBot привіт"))
+    assert "недоступний" in fake_bot.sent[0]["text"]
+    assert "⏳" in fake_bot.sent[1]["text"]

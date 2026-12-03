@@ -13,11 +13,14 @@ from aiogram.types import BotCommand
 
 from . import __version__, i18n
 from .access import AllowlistMiddleware
-from .analyzer import Analyzer, load_prompt
+from .analyzer import Analyzer, Prompts
+from .changelog import announce, load_changelog
+from .chat import BotIdentity, ChatResponder
 from .config import Settings
 from .db.repo import Database
-from .handlers import commands, photos
+from .handlers import chat, commands, photos
 from .health import HealthState, start_health_server
+from .llm import LLMClient, ModelRouter, Task
 from .logging_setup import setup_logging
 from .meal_buffer import MealBuffer
 from .migrate import upgrade_to_head
@@ -29,7 +32,11 @@ log = logging.getLogger("porciya_bot")
 BOT_COMMANDS = [
     ("help", "Довідка"),
     ("today", "Що з'їдено сьогодні"),
-    ("review", "Переоцінити фото (у відповідь)"),
+    ("weight", "Записати вагу: /weight 102"),
+    ("profile", "Що бот про мене знає"),
+    ("age", "Вік: /age 32"),
+    ("activity", "Активність за день"),
+    ("about", "Розповісти про себе"),
     ("chatid", "ID чату"),
     ("forgetme", "Видалити мої дані"),
 ]
@@ -51,13 +58,11 @@ async def amain(settings: Settings) -> None:
         max_retries=settings.anthropic_max_retries,
         timeout=settings.anthropic_timeout_seconds,
     )
+    router = ModelRouter(settings)
     analyzer = Analyzer(
-        client,
-        model=settings.anthropic_model,
-        max_tokens=settings.max_tokens,
-        system_prompt=load_prompt(settings.prompts_dir, "review.md"),
-        effort=settings.anthropic_effort,
-        use_fallbacks=settings.anthropic_fallbacks,
+        LLMClient(client, router),
+        Prompts.load(settings.prompts_dir),
+        min_confidence=settings.extract_min_confidence,
     )
 
     bot = Bot(
@@ -74,7 +79,14 @@ async def amain(settings: Settings) -> None:
         await db.dispose()
         raise SystemExit(1) from None
     health.getme_ok = True
-    log.info("bot identity", extra={"username": me.username, "version": __version__})
+    log.info(
+        "bot identity",
+        extra={
+            "username": me.username,
+            "version": __version__,
+            "models": {str(task): router.get_model(task) for task in Task},
+        },
+    )
 
     pipeline = MealPipeline(bot, db, analyzer, settings, RateLimiter(settings.rate_limit_per_hour))
     buffer = MealBuffer(
@@ -84,10 +96,22 @@ async def amain(settings: Settings) -> None:
         max_images=settings.max_images_per_meal,
     )
 
+    responder = ChatResponder(
+        bot,
+        db,
+        analyzer,
+        settings,
+        RateLimiter(settings.rate_limit_per_hour),
+        pipeline,
+        BotIdentity(id=me.id, username=me.username or ""),
+    )
+    releases = load_changelog(settings.changelog_path)
+
     dp = Dispatcher()
     dp.message.outer_middleware(AllowlistMiddleware(settings))
-    dp.include_router(commands.build_router(settings, db, pipeline))
+    dp.include_router(commands.build_router(settings, db))
     dp.include_router(photos.build_router(buffer))
+    dp.include_router(chat.build_router(responder))
 
     @dp.startup()
     async def on_startup() -> None:
@@ -97,6 +121,16 @@ async def amain(settings: Settings) -> None:
             )
         except Exception:
             log.warning("set_my_commands failed", exc_info=True)
+        try:
+            await announce(
+                lambda chat_id, text: pipeline.send_html(chat_id, text),
+                db,
+                settings.allowed_chat_ids,
+                releases,
+                settings.default_language,
+            )
+        except Exception:
+            log.warning("whats-new announcement failed", exc_info=True)
         health.polling_started = True
         log.info(
             "polling started",

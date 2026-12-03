@@ -31,11 +31,22 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr
     anthropic_api_key: SecretStr
 
-    anthropic_model: str = "claude-sonnet-5-5"
+    # Model per task (see llm.Task). Cheap, mechanical work goes to Haiku; reasoning about
+    # the plate and the day, in the roasting persona, goes to Sonnet.
+    model_classify: str = "claude-haiku-5-5"
+    model_extract: str = "claude-haiku-5-5"
+    # Retried once with this model when extraction is invalid or below the confidence bar.
+    model_extract_fallback: str = "claude-sonnet-5-5"
+    model_review: str = "claude-sonnet-5-5"
+    model_summary: str = "claude-sonnet-5-5"
+    model_reply: str = "claude-haiku-5-5"
+    extract_min_confidence: float = Field(default=0.7, ge=0, le=1)
+
+    # Output cap for review, summary and reply calls (classify/extract use a small fixed cap).
     max_tokens: int = Field(default=2000, ge=64)
-    # Medium effort gives the model room to think up a joke that actually lands.
+    # Effort for review, summary and reply. Classify/extract always run at "low".
     anthropic_effort: Effort = "medium"
-    # Server-side refusal fallback ("default" routing). Harmless on models without it.
+    # Server-side refusal fallback ("default" routing), sent only to models that support it.
     anthropic_fallbacks: bool = True
     # SDK-level retries with exponential backoff on 408/409/429/5xx and connection errors.
     anthropic_max_retries: int = Field(default=4, ge=0)
@@ -107,3 +118,7 @@ class Settings(BaseSettings):
     @property
     def migrations_dir(self) -> Path:
         return self.resources_dir / "migrations"
+
+    @property
+    def changelog_path(self) -> Path:
+        return self.resources_dir / "changelog.yaml"

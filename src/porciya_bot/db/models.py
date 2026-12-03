@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -36,6 +37,10 @@ class User(Base):
     first_name: Mapped[str] = mapped_column(String(256), default="")
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     language: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # Self-described profile, given to Claude as context for reviews and chat.
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    activity: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    about: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -89,3 +94,23 @@ class Joke(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class WeightEntry(Base):
+    __tablename__ = "weights"
+    __table_args__ = (Index("ix_weights_user_recorded", "user_id", "recorded_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    kg: Mapped[float] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ChatAnnouncement(Base):
+    """Last changelog version announced in each chat (so "what's new" is sent once)."""
+
+    __tablename__ = "chat_announcements"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    version: Mapped[str] = mapped_column(String(32))
+    announced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -18,21 +18,35 @@ def text_response(text: str, stop_reason: str = "end_turn") -> SimpleNamespace:
     )
 
 
-def analysis_json(**overrides) -> str:
+def classify_json(*roles: str) -> str:
+    return json.dumps({"images": [{"index": i, "role": r} for i, r in enumerate(roles)]})
+
+
+def extract_json(kcal: int = 650, confidence: float = 0.95, **overrides) -> str:
+    data = {"kcal": kcal, "protein_g": 40, "fat_g": 20, "carbs_g": 70, "confidence": confidence}
+    data.update(overrides)
+    return json.dumps(data)
+
+
+def review_json(**overrides) -> str:
     data = {
-        "kind": "meal",
         "dish": "Бургер",
         "kcal": 850,
         "protein_g": 35,
         "fat_g": 45,
         "carbs_g": 70,
-        "macros_source": "estimate",
         "health_score": 3,
         "is_junk": True,
         "portion_vs_logged": "unknown",
         "reply_text": "О, фея похудея прилетіла 🧚",
         "joke": "фея похудея",
     }
+    data.update(overrides)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def day_json(**overrides) -> str:
+    data = {"health_score": 4, "reply_text": "День так собі, 4/10", "joke": "так собі"}
     data.update(overrides)
     return json.dumps(data, ensure_ascii=False)
 
