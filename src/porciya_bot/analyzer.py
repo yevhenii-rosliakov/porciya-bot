@@ -95,6 +95,9 @@ class MealReview(BaseModel):
     health_score: int = Field(default=5, ge=1, le=10)
     is_junk: bool = False
     portion_vs_logged: Literal["ok", "underlogged", "overlogged", "unknown"] = "unknown"
+    # Does the macro screenshot show the same food as the photo? "mismatch" means the
+    # logged numbers are for something else (buckwheat logged, cake on the plate).
+    screenshot_matches_photo: Literal["match", "mismatch", "no_screenshot"] = "no_screenshot"
     reply_text: str
     # The main punchline, stored to avoid repeating jokes. Empty if no joke was made.
     joke: str = ""
@@ -183,6 +186,10 @@ REVIEW_SCHEMA: dict[str, Any] = {
             "type": "string",
             "enum": ["ok", "underlogged", "overlogged", "unknown"],
         },
+        "screenshot_matches_photo": {
+            "type": "string",
+            "enum": ["match", "mismatch", "no_screenshot"],
+        },
         "reply_text": {"type": "string"},
         "joke": {"type": "string"},
     },
@@ -195,6 +202,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
         "health_score",
         "is_junk",
         "portion_vs_logged",
+        "screenshot_matches_photo",
         "reply_text",
         "joke",
     ],
@@ -468,14 +476,22 @@ class Analyzer:
         food: list[ImageData],
         ctx: MealContext,
         *,
-        unread_screenshots: list[ImageData] | None = None,
+        screenshots: list[ImageData] | None = None,
     ) -> ReviewResult:
-        """Rate the plate. ``unread_screenshots`` are macro screenshots extraction couldn't
-        read; the reviewer reads them itself."""
+        """Rate the plate. ``screenshots`` are the meal's macro screenshots: the reviewer
+        checks they show the same food as the photo, and reads the numbers itself when
+        extraction couldn't (``ctx.logged_macros`` is None)."""
         content: list[dict[str, Any]] = [img.block() for img in food]
-        if unread_screenshots:
-            content.append({"type": "text", "text": "Macro screenshot(s) for this meal:"})
-            content += [img.block() for img in unread_screenshots]
+        if screenshots:
+            note = (
+                "Macro screenshot(s) for this meal (numbers already read, see "
+                "logged_macros_from_screenshot; check they match the food in the photo):"
+                if ctx.logged_macros is not None
+                else "Macro screenshot(s) for this meal (could not be read automatically; "
+                "read the numbers yourself and check they match the food in the photo):"
+            )
+            content.append({"type": "text", "text": note})
+            content += [img.block() for img in screenshots]
         content.append({"type": "text", "text": ctx.to_prompt("Review this plate as JSON.")})
         return await self._structured_reply(
             Task.REVIEW,

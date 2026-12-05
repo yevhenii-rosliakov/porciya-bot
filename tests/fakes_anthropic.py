@@ -38,6 +38,7 @@ def review_json(**overrides) -> str:
         "health_score": 3,
         "is_junk": True,
         "portion_vs_logged": "unknown",
+        "screenshot_matches_photo": "no_screenshot",
         "reply_text": "О, фея похудея прилетіла 🧚",
         "joke": "фея похудея",
     }

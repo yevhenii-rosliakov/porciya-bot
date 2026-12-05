@@ -105,9 +105,9 @@ async def test_review_on_sonnet_with_context(settings) -> None:
     assert '"logged_macros_from_screenshot"' in prompt and "<caption>" in prompt
 
 
-async def test_review_reads_unread_screenshots_itself(settings) -> None:
+async def test_review_sees_the_screenshots(settings) -> None:
     analyzer, client = make_analyzer(settings, [text_response(review_json())])
-    await analyzer.review(IMAGES[:1], CTX, unread_screenshots=IMAGES[1:])
+    await analyzer.review(IMAGES[:1], CTX, screenshots=IMAGES[1:])
     content = client.messages.calls[0]["messages"][0]["content"]
     assert [b["type"] for b in content] == ["image", "text", "image", "text"]
 

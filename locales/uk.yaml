@@ -66,6 +66,9 @@ weight:
   vs_prev_same: "➖ Від минулого зважування ({prev} кг, {date}): без змін"
   vs_first: "🏁 Від початку ({first} кг): <b>{delta} кг ({pct}%)</b>"
 
+# Appended by the bot to every plate and day review.
+macros_line: "Білки: <b>{protein} г</b>\nЖири: <b>{fat} г</b>\nВуглеводи: <b>{carbs} г</b>"
+
 whatsnew:
   header: "🆕 <b>Що нового (версія {version})</b>"
 
