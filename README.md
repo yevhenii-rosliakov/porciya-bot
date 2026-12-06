@@ -28,8 +28,8 @@ and today's running total (`/today`).
    3. Then one of:
       - **review** — a food photo and/or a meal screenshot (plus, optionally, a restaurant
         menu or delivery-app dish card: its ingredients and weight feed the photo estimate,
-        and its kcal, if listed, are used when there's no app screenshot). The screenshot is the source of
-        truth: its numbers are stored. The photo is a second, independent per-component
+        and its kcal, if listed, are used when there's no app screenshot). The screenshot
+        is the source of truth: its numbers are stored. The photo is a second, independent per-component
         estimate (stored as `estimated_kcal`) used to check the logged numbers; it is stored
         instead only when there's no screenshot, or the screenshot clearly shows different
         food. If extraction gave up, the reviewer reads the screenshot itself. A screenshot
@@ -91,9 +91,11 @@ recent jokes to the model so it doesn't repeat itself.
 
 | Command | What it does |
 |---|---|
-| `/today` | Today's kcal and macros |
+| `/today` | Today's kcal and macros, plus kcal burned in workouts and the net total |
 | `/weight 102` | Save your weight; prints the change since last time and since the start |
 | `/age 32` | Your age |
+| `/sex ч` / `/sex ж` | Your sex, for the BMR formula (`/sex -` clears it) |
+| `/height 180` | Your height in cm (`/height -` clears it) |
 | `/activity …` | Your daily activity, free text (`/activity -` clears it) |
 | `/about …` | Anything about yourself: goals, restrictions (`/about -` clears it) |
 | `/profile` | What the bot knows about you |
@@ -252,10 +254,10 @@ src/porciya_bot/
   i18n.py          t("key", **kwargs) over locales/*.yaml
   meal_buffer.py   groups photos into meals (albums, window, debounce, revisions)
   llm.py           per-task model routing, the API call, usage/latency logging
-  analyzer.py      the tasks: classify, extract, review, summary, reply; schemas, validation
+  analyzer.py      the tasks: classify, extract, review, summary, activity, reply; schemas
   pipeline.py      download → analyze → store → reply
   chat.py          answers replies to the bot and @mentions
-  profile.py       profile payload for Claude, weight-change maths
+  profile.py       profile payload for Claude, BMR (Mifflin-St Jeor), weight-change maths
   changelog.py     posts "what's new" once per release
   handlers/        photos.py, commands.py, chat.py
   db/              models.py, repo.py, stats.py
