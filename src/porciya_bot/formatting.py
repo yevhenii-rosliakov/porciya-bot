@@ -86,6 +86,8 @@ def format_profile(user: User | None, entries: list[WeightEntry], lang: str) -> 
         lang,
         name=esc(user.first_name if user else ""),
         age=user.age if user and user.age else empty,
+        sex=t(f"profile.sex_{user.sex}", lang) if user and user.sex else empty,
+        height=t("profile.height", lang, cm=user.height_cm) if user and user.height_cm else empty,
         activity=esc(user.activity) if user and user.activity else empty,
         about=esc(user.about) if user and user.about else empty,
         weight=weight,

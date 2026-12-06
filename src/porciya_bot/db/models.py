@@ -39,6 +39,9 @@ class User(Base):
     language: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # Self-described profile, given to Claude as context for reviews and chat.
     age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height_cm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # "male" | "female": needed for the BMR formula (Mifflin-St Jeor).
+    sex: Mapped[str | None] = mapped_column(String(8), nullable=True)
     activity: Mapped[str | None] = mapped_column(String(500), nullable=True)
     about: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -67,6 +70,9 @@ class Meal(Base):
     fat_g: Mapped[int] = mapped_column(Integer, default=0)
     carbs_g: Mapped[int] = mapped_column(Integer, default=0)
     macros_source: Mapped[str] = mapped_column(String(16), default="estimate")
+    # Claude's own estimate from the photo, kept even when the numbers came from a
+    # screenshot, to see how far logged numbers drift from what's on the plate.
+    estimated_kcal: Mapped[int | None] = mapped_column(Integer, nullable=True)
     health_score: Mapped[int] = mapped_column(Integer, default=5)
     is_junk: Mapped[bool] = mapped_column(Boolean, default=False)
     kind: Mapped[str] = mapped_column(String(16), default="meal")

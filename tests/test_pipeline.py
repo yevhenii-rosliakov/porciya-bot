@@ -74,6 +74,7 @@ async def test_food_photo_only_is_estimated_by_sonnet(db, settings, fake_bot) ->
         jokes = list((await s.execute(select(Joke.text))).scalars())
     assert models(client) == [HAIKU, SONNET]  # classify, review; no extraction
     assert (row.kcal, row.macros_source, row.is_junk) == (850, "estimate", True)
+    assert row.estimated_kcal == 850
     assert row.reply_message_id == fake_bot.sent[0]["message_id"]
     assert jokes == ["фея похудея"]
     # The whole message is Claude's text: no bot-made footer is appended.
@@ -89,14 +90,23 @@ async def test_photo_and_screenshot_store_logged_numbers(db, settings, fake_bot)
         [
             text_response(classify_json("meal_screenshot", "food_photo")),
             text_response(extract_json(kcal=620)),
-            text_response(review_json(kcal=620, portion_vs_logged="underlogged")),
+            text_response(
+                review_json(
+                    kcal=999,
+                    estimated_kcal=900,
+                    macros_from="screenshot",
+                    portion_vs_logged="underlogged",
+                )
+            ),
         ],
     )
     await p.process(meal(10, 11))
     async with db.session() as s:
         row = (await s.execute(select(Meal))).scalar_one()
     assert models(client) == [HAIKU, HAIKU, SONNET]
+    # The screenshot is the source of truth even if the reviewer returned other numbers.
     assert (row.kcal, row.protein_g, row.macros_source) == (620, 40, "screenshot")
+    assert row.estimated_kcal == 900
     assert row.source_message_ids == "10,11"
     review_content = client.messages.calls[2]["messages"][0]["content"]
     assert sum(b["type"] == "image" for b in review_content) == 1  # only the food photo
@@ -112,7 +122,7 @@ async def test_unreadable_meal_screenshot_goes_to_the_reviewer(db, settings, fak
             text_response(classify_json("food_photo", "meal_screenshot")),
             text_response(extract_json(confidence=0.2)),
             text_response("garbage"),
-            text_response(review_json(kcal=700)),
+            text_response(review_json(kcal=700, macros_from="screenshot")),
         ],
     )
     await p.process(meal(10, 11))
@@ -123,6 +133,24 @@ async def test_unreadable_meal_screenshot_goes_to_the_reviewer(db, settings, fak
     review_content = client.messages.calls[3]["messages"][0]["content"]
     assert sum(b["type"] == "image" for b in review_content) == 2
     assert "logged_macros_from_screenshot" not in last_prompt(client)
+
+
+async def test_screenshot_nobody_could_read_is_stored_as_estimate(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo", "meal_screenshot")),
+            text_response(extract_json(confidence=0.2)),
+            text_response(extract_json(confidence=0.3)),
+            text_response(review_json(kcal=780, macros_from="photo")),
+        ],
+    )
+    await p.process(meal(10, 11))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert (row.kcal, row.macros_source) == (780, "estimate")
 
 
 async def test_revision_replaces_meal_and_edits_reply(db, settings, fake_bot) -> None:

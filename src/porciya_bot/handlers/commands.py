@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC
+from typing import Any
 
 from aiogram import Router
 from aiogram.filters import Command, CommandObject
@@ -14,7 +16,14 @@ from ..db.models import User, utcnow
 from ..db.repo import Database
 from ..formatting import format_profile, format_today, format_weight
 from ..i18n import t
-from ..profile import clean_text, parse_age, parse_weight, weight_change
+from ..profile import (
+    clean_text,
+    parse_age,
+    parse_height,
+    parse_sex,
+    parse_weight,
+    weight_change,
+)
 
 
 def build_router(settings: Settings, db: Database) -> Router:
@@ -95,6 +104,31 @@ def build_router(settings: Settings, db: Database) -> Router:
             user.age = age
             await session.commit()
         await message.reply(t("profile.saved", lang))
+
+    async def set_parsed_field(
+        message: Message, command: CommandObject, field: str, parse: Callable[[str], Any]
+    ) -> None:
+        """A field with a fixed format; "-" clears it, anything unparseable shows usage."""
+        if message.from_user is None:
+            return
+        raw = (command.args or "").strip()
+        value = None if raw == "-" else parse(raw)
+        if value is None and raw != "-":
+            await message.reply(t(f"profile.{field}_usage", lang))
+            return
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            setattr(user, field, value)
+            await session.commit()
+        await message.reply(t("profile.cleared" if value is None else "profile.saved", lang))
+
+    @router.message(Command("height"))
+    async def cmd_height(message: Message, command: CommandObject) -> None:
+        await set_parsed_field(message, command, "height_cm", parse_height)
+
+    @router.message(Command("sex"))
+    async def cmd_sex(message: Message, command: CommandObject) -> None:
+        await set_parsed_field(message, command, "sex", parse_sex)
 
     async def set_text_field(message: Message, command: CommandObject, field: str) -> None:
         if message.from_user is None:

@@ -31,6 +31,13 @@ def extract_json(kcal: int = 650, confidence: float = 0.95, **overrides) -> str:
 def review_json(**overrides) -> str:
     data = {
         "dish": "Бургер",
+        "items": [
+            {"name": "булка", "grams": 90, "kcal": 240},
+            {"name": "котлета", "grams": 150, "kcal": 400},
+            {"name": "соус і сир", "grams": 50, "kcal": 210},
+        ],
+        "estimated_kcal": 850,
+        "macros_from": "photo",
         "kcal": 850,
         "protein_g": 35,
         "fat_g": 45,

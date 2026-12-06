@@ -9,6 +9,12 @@ from .db.models import User, WeightEntry
 
 MIN_KG, MAX_KG = 20.0, 400.0
 MIN_AGE, MAX_AGE = 10, 120
+MIN_CM, MAX_CM = 100, 250
+SEXES = ("male", "female")
+_SEX_WORDS = {
+    "male": {"m", "male", "man", "ч", "чол", "чоловік", "чоловіча", "хлопець", "м", "муж"},
+    "female": {"f", "female", "woman", "ж", "жін", "жінка", "жіноча", "дівчина"},
+}
 MAX_TEXT = 500
 # Weigh-ins sent to Claude (the newest ones), enough to see a trend.
 WEIGHT_TREND_SIZE = 5
@@ -34,6 +40,40 @@ def parse_age(raw: str | None) -> int | None:
     except ValueError:
         return None
     return age if MIN_AGE <= age <= MAX_AGE else None
+
+
+def parse_height(raw: str | None) -> int | None:
+    """'180', '180 см', '1.80', '1,8 м' -> cm, or None if it isn't a plausible height."""
+    if not raw:
+        return None
+    token = raw.strip().split()[0].replace(",", ".")
+    for suffix in ("см", "cm", "м", "m"):
+        token = token.removesuffix(suffix)
+    try:
+        value = float(token)
+    except ValueError:
+        return None
+    cm = round(value * 100) if value < 3 else round(value)
+    return cm if MIN_CM <= cm <= MAX_CM else None
+
+
+def parse_sex(raw: str | None) -> str | None:
+    """'ч', 'чоловік', 'm' -> 'male'; 'ж', 'жінка', 'f' -> 'female'; else None."""
+    word = (raw or "").strip().lower().rstrip(".")
+    for sex, words in _SEX_WORDS.items():
+        if word in words:
+            return sex
+    return None
+
+
+def bmr_kcal(user: User | None, kg: float | None) -> int | None:
+    """Basal metabolic rate by Mifflin-St Jeor, or None if a number is missing."""
+    if user is None or kg is None or not user.age or not user.height_cm:
+        return None
+    if user.sex not in SEXES:
+        return None
+    base = 10 * kg + 6.25 * user.height_cm - 5 * user.age
+    return round(base + (5 if user.sex == "male" else -161))
 
 
 def clean_text(raw: str | None) -> str:
@@ -87,6 +127,10 @@ def profile_payload(user: User | None, entries: list[WeightEntry]) -> dict[str, 
     if user is not None:
         if user.age:
             out["age"] = user.age
+        if user.sex:
+            out["sex"] = user.sex
+        if user.height_cm:
+            out["height_cm"] = user.height_cm
         if user.activity:
             out["daily_activity"] = user.activity
         if user.about:
@@ -99,4 +143,8 @@ def profile_payload(user: User | None, entries: list[WeightEntry]) -> dict[str, 
         ]
         if len(entries) > 1:
             out["weight_change_since_first_kg"] = round(entries[-1].kg - entries[0].kg, 1)
+    # Computed here so the model doesn't do the arithmetic; it applies the activity factor.
+    bmr = bmr_kcal(user, entries[-1].kg if entries else None)
+    if bmr is not None:
+        out["bmr_kcal_mifflin_st_jeor"] = bmr
     return out

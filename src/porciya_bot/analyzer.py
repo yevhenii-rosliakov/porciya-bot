@@ -86,8 +86,26 @@ class Macros(BaseModel):
         }
 
 
+class ReviewItem(BaseModel):
+    """One component of the plate as estimated from the photo."""
+
+    name: str
+    grams: int = Field(default=0, ge=0)
+    kcal: int = Field(default=0, ge=0)
+
+    @field_validator("grams", "kcal", mode="before")
+    @classmethod
+    def _round(cls, v: Any) -> Any:
+        return _nonneg_int(v)
+
+
 class MealReview(BaseModel):
     dish: str = ""
+    # Independent photo estimate, made even when logged numbers exist (to check them).
+    items: list[ReviewItem] = Field(default_factory=list)
+    estimated_kcal: int = Field(default=0, ge=0)
+    # Where kcal/macros come from: the app screenshot (source of truth) or the photo.
+    macros_from: Literal["screenshot", "photo"] = "photo"
     kcal: int = Field(default=0, ge=0)
     protein_g: int = Field(default=0, ge=0)
     fat_g: int = Field(default=0, ge=0)
@@ -99,7 +117,7 @@ class MealReview(BaseModel):
     # The main punchline, stored to avoid repeating jokes. Empty if no joke was made.
     joke: str = ""
 
-    @field_validator("kcal", "protein_g", "fat_g", "carbs_g", mode="before")
+    @field_validator("estimated_kcal", "kcal", "protein_g", "fat_g", "carbs_g", mode="before")
     @classmethod
     def _round(cls, v: Any) -> Any:
         return _nonneg_int(v)
@@ -173,6 +191,21 @@ REVIEW_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "dish": {"type": "string"},
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "grams": {"type": "integer"},
+                    "kcal": {"type": "integer"},
+                },
+                "required": ["name", "grams", "kcal"],
+                "additionalProperties": False,
+            },
+        },
+        "estimated_kcal": {"type": "integer"},
+        "macros_from": {"type": "string", "enum": ["screenshot", "photo"]},
         "kcal": {"type": "integer"},
         "protein_g": {"type": "integer"},
         "fat_g": {"type": "integer"},
@@ -188,6 +221,9 @@ REVIEW_SCHEMA: dict[str, Any] = {
     },
     "required": [
         "dish",
+        "items",
+        "estimated_kcal",
+        "macros_from",
         "kcal",
         "protein_g",
         "fat_g",
@@ -472,10 +508,20 @@ class Analyzer:
     ) -> ReviewResult:
         """Rate the plate. ``unread_screenshots`` are macro screenshots extraction couldn't
         read; the reviewer reads them itself."""
-        content: list[dict[str, Any]] = [img.block() for img in food]
+        # Screenshots first: the logged numbers are the source of truth, the photo is the
+        # second, independent estimate that checks them.
+        content: list[dict[str, Any]] = []
         if unread_screenshots:
-            content.append({"type": "text", "text": "Macro screenshot(s) for this meal:"})
+            content.append(
+                {
+                    "type": "text",
+                    "text": "Calorie-app screenshot(s) for this meal (source of truth, "
+                    "read the numbers yourself):",
+                }
+            )
             content += [img.block() for img in unread_screenshots]
+            content.append({"type": "text", "text": "Photo(s) of the dish:"})
+        content += [img.block() for img in food]
         content.append({"type": "text", "text": ctx.to_prompt("Review this plate as JSON.")})
         return await self._structured_reply(
             Task.REVIEW,

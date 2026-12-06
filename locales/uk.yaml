@@ -15,11 +15,13 @@ help:
 
     <b>Про себе</b> (враховую, коли оцінюю тарілку):
     /age 32 — вік
+    /height 180 — зріст у см
+    /sex ч або /sex ж — стать (для розрахунку норми калорій)
     /activity офіс, 3 тренування на тиждень — активність за день
     /about хочу скинути 10 кг — цілі, обмеження, що завгодно
     /weight 102 — записати вагу (покажу, скільки скинуто чи набрано)
     /profile — що я про тебе знаю
-    Щоб стерти поле: <code>/about -</code>, <code>/activity -</code>
+    Щоб стерти поле: <code>/about -</code>, <code>/height -</code> тощо
 
     <b>Команди:</b>
     /today — скільки з'їдено сьогодні
@@ -45,15 +47,22 @@ profile:
   text: |
     👤 <b>{name}</b>
     🎂 Вік: {age}
+    🚻 Стать: {sex}
+    📏 Зріст: {height}
     🏃 Активність: {activity}
     ⚖️ Вага: {weight}
     📝 Про себе: {about}
   empty_field: "<i>не вказано</i>"
   weight: "{kg} кг"
+  height: "{cm} см"
+  sex_male: "чоловіча"
+  sex_female: "жіноча"
   weight_since_start: "({delta} кг від початку)"
   saved: "✍️ Записав. Тепер знатиму."
   cleared: "🧽 Стер."
   age_usage: "Напиши вік числом: <code>/age 32</code>"
+  height_cm_usage: "Напиши зріст у см: <code>/height 180</code>\nСтерти: <code>/height -</code>"
+  sex_usage: "Напиши стать: <code>/sex ч</code> або <code>/sex ж</code> — потрібна, щоб точно порахувати твою норму калорій.\nСтерти: <code>/sex -</code>"
   activity_usage: "Опиши свою активність за день: <code>/activity офіс, 3 тренування на тиждень</code>\nСтерти: <code>/activity -</code>"
   about_usage: "Розкажи про себе (цілі, обмеження, що завгодно): <code>/about хочу скинути 10 кг, не їм свинину</code>\nСтерти: <code>/about -</code>"
 

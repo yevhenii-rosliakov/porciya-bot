@@ -7,7 +7,10 @@ from porciya_bot.db.models import User, WeightEntry
 from porciya_bot.formatting import fmt_signed, format_profile, format_weight
 from porciya_bot.profile import (
     WeightChange,
+    bmr_kcal,
     parse_age,
+    parse_height,
+    parse_sex,
     parse_weight,
     profile_payload,
     weight_change,
@@ -68,6 +71,40 @@ def test_profile_payload_and_card() -> None:
     card = format_profile(user, [w(110, 1), w(104, 2)], "uk")
     assert "32" in card and "104 кг" in card and "−6 кг від початку" in card
     assert "не вказано" in card  # about
+
+
+def test_parse_height_and_sex() -> None:
+    assert parse_height("180") == 180
+    assert parse_height("180 см") == 180
+    assert parse_height("175cm") == 175
+    assert parse_height("1.80") == 180
+    assert parse_height("1,8 м") == 180
+    assert parse_height("50") is None
+    assert parse_height("tall") is None
+    assert parse_height(None) is None
+    assert parse_sex("ч") == parse_sex("Чоловік") == parse_sex("m") == "male"
+    assert parse_sex("ж") == parse_sex("жінка.") == parse_sex("F") == "female"
+    assert parse_sex("?") is None and parse_sex(None) is None
+
+
+def test_bmr_needs_every_number() -> None:
+    man = User(id=1, chat_id=-100, age=30, height_cm=180, sex="male")
+    # 10*80 + 6.25*180 - 5*30 + 5
+    assert bmr_kcal(man, 80) == 1780
+    woman = User(id=2, chat_id=-100, age=30, height_cm=165, sex="female")
+    assert bmr_kcal(woman, 60) == round(600 + 6.25 * 165 - 150 - 161)
+    assert bmr_kcal(man, None) is None
+    assert bmr_kcal(User(id=3, chat_id=-100, age=30, height_cm=180), 80) is None
+
+
+def test_profile_payload_has_height_sex_and_bmr() -> None:
+    user = User(id=1, chat_id=-100, first_name="Ігор", age=30, height_cm=180, sex="male")
+    payload = profile_payload(user, [w(80, 1)])
+    assert (payload["sex"], payload["height_cm"]) == ("male", 180)
+    assert payload["bmr_kcal_mifflin_st_jeor"] == 1780
+    assert "bmr_kcal_mifflin_st_jeor" not in profile_payload(user, [])
+    card = format_profile(user, [w(80, 1)], "uk")
+    assert "180 см" in card and "чоловіча" in card
 
 
 async def test_weights_are_ordered_oldest_first(db) -> None:

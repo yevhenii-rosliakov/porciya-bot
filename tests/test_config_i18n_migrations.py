@@ -38,7 +38,8 @@ def test_all_used_i18n_keys_exist() -> None:
     for path in (ROOT / "src").rglob("*.py"):
         keys |= set(pattern.findall(path.read_text(encoding="utf-8")))
     placeholders = {
-        "{field}": ("activity", "about"),
+        "{field}": ("activity", "about", "height_cm", "sex"),
+        "{user.sex}": ("male", "female"),
         "{trend}": ("lost", "gained", "same"),
     }
     expanded: set[str] = set()

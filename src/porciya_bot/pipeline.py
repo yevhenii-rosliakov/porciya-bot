@@ -274,6 +274,12 @@ class MealPipeline:
                         "carbs_g": review.carbs_g,
                     }
                 )
+                # The app screenshot is the source of truth: numbers read by extraction,
+                # else by the reviewer itself (macros_from). Otherwise it's a photo estimate.
+                from_screenshot = outcome.macros is not None or (
+                    outcome.had_screenshot and review.macros_from == "screenshot"
+                )
+                macros_source = "screenshot" if from_screenshot else "estimate"
                 if replaced_id:
                     await repo.delete_meal(session, replaced_id)
                 row = await repo.add_meal(
@@ -286,7 +292,8 @@ class MealPipeline:
                         eaten_at=now_utc,
                         dish=review.dish[:256],
                         **numbers,
-                        macros_source="screenshot" if outcome.had_screenshot else "estimate",
+                        macros_source=macros_source,
+                        estimated_kcal=review.estimated_kcal or None,
                         health_score=review.health_score,
                         is_junk=review.is_junk,
                         kind="meal",
