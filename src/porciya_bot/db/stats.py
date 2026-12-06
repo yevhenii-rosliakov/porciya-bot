@@ -4,7 +4,8 @@ Data volumes are tiny (a group of friends), so we fetch a day's rows and aggrega
 Python. That keeps "local day" logic correct for any timezone without SQL date tricks.
 
 Rule: if a user posted a daily summary screenshot for a day, it overrides the sum of meals
-for that day.
+for that day. Calories burned are the sum of logged workouts, unless the summary
+screenshot shows a burned total of its own.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import repo
-from .models import DailySummary, Meal
+from .models import Activity, DailySummary, Meal
 
 # --- time helpers --------------------------------------------------------------------------
 
@@ -50,6 +51,9 @@ class DayTotals:
     carbs_g: int = 0
     meals: int = 0
     source: Literal["none", "meals", "summary"] = "none"
+    # Calories burned by exercise (counted fully against the day's budget).
+    burned_kcal: int = 0
+    activities: int = 0
 
     def add_meal(self, m: Meal) -> None:
         self.kcal += m.kcal
@@ -68,6 +72,12 @@ class DayTotals:
             s.carbs_g,
         )
         self.source = "summary"
+        if s.burned_kcal:
+            self.burned_kcal = s.burned_kcal
+
+    def add_activity(self, a: Activity) -> None:
+        self.burned_kcal += a.kcal_burned
+        self.activities += 1
 
 
 async def daily_totals(
@@ -77,12 +87,16 @@ async def daily_totals(
     tz: ZoneInfo,
     *,
     exclude_meal_id: int | None = None,
+    exclude_activity_id: int | None = None,
 ) -> DayTotals:
     start_utc, end_utc = day_bounds_utc(day, tz)
     totals = DayTotals()
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
         if m.id != exclude_meal_id:
             totals.add_meal(m)
+    for a in await repo.activities_between(session, start_utc, end_utc, user_id=user_id):
+        if a.id != exclude_activity_id:
+            totals.add_activity(a)
     summary = await session.get(DailySummary, (user_id, day))
     if summary is not None:
         totals.apply_summary(summary)

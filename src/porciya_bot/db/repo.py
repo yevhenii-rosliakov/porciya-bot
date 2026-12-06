@@ -9,7 +9,16 @@ from datetime import date, datetime
 from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from .models import ChatAnnouncement, DailySummary, Joke, Meal, User, WeightEntry, utcnow
+from .models import (
+    Activity,
+    ChatAnnouncement,
+    DailySummary,
+    Joke,
+    Meal,
+    User,
+    WeightEntry,
+    utcnow,
+)
 
 JOKES_KEEP_PER_USER = 50
 
@@ -79,7 +88,7 @@ async def forget_user(session: AsyncSession, user_id: int) -> bool:
     user = await session.get(User, user_id)
     if user is None:
         return False
-    for model in (Meal, DailySummary, Joke, WeightEntry):
+    for model in (Meal, Activity, DailySummary, Joke, WeightEntry):
         await session.execute(delete(model).where(model.user_id == user_id))
     await session.delete(user)
     await session.flush()
@@ -115,6 +124,28 @@ async def meals_between(
     return list((await session.execute(stmt.order_by(Meal.eaten_at))).scalars())
 
 
+# --- activities ----------------------------------------------------------------------------
+
+
+async def add_activity(session: AsyncSession, activity: Activity) -> Activity:
+    session.add(activity)
+    await session.flush()
+    return activity
+
+
+async def delete_activity(session: AsyncSession, activity_id: int) -> None:
+    await session.execute(delete(Activity).where(Activity.id == activity_id))
+
+
+async def activities_between(
+    session: AsyncSession, start_utc: datetime, end_utc: datetime, *, user_id: int
+) -> list[Activity]:
+    stmt = select(Activity).where(
+        Activity.user_id == user_id, Activity.done_at >= start_utc, Activity.done_at < end_utc
+    )
+    return list((await session.execute(stmt.order_by(Activity.done_at))).scalars())
+
+
 # --- daily summaries -----------------------------------------------------------------------
 
 
@@ -127,6 +158,7 @@ async def upsert_daily_summary(
     protein_g: int,
     fat_g: int,
     carbs_g: int,
+    burned_kcal: int = 0,
     source: str = "screenshot",
 ) -> DailySummary:
     row = await session.get(DailySummary, (user_id, day))
@@ -134,6 +166,7 @@ async def upsert_daily_summary(
         row = DailySummary(user_id=user_id, date=day)
         session.add(row)
     row.kcal, row.protein_g, row.fat_g, row.carbs_g = kcal, protein_g, fat_g, carbs_g
+    row.burned_kcal = burned_kcal
     row.source = source
     await session.flush()
     return row

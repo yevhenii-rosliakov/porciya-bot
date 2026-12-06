@@ -10,6 +10,7 @@ data:
   MODEL_EXTRACT_FALLBACK: {{ .Values.config.models.extractFallback | quote }}
   MODEL_REVIEW: {{ .Values.config.models.review | quote }}
   MODEL_SUMMARY: {{ .Values.config.models.summary | quote }}
+  MODEL_ACTIVITY: {{ .Values.config.models.activity | quote }}
   MODEL_REPLY: {{ .Values.config.models.reply | quote }}
   EXTRACT_MIN_CONFIDENCE: {{ .Values.config.extractMinConfidence | quote }}
   MAX_TOKENS: {{ .Values.config.maxTokens | quote }}

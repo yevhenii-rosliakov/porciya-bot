@@ -109,7 +109,11 @@ async def test_review_sees_the_screenshots(settings) -> None:
     analyzer, client = make_analyzer(settings, [text_response(review_json())])
     await analyzer.review(IMAGES[:1], CTX, screenshots=IMAGES[1:])
     content = client.messages.calls[0]["messages"][0]["content"]
-    assert [b["type"] for b in content] == ["image", "text", "image", "text"]
+    # Screenshots come first (source of truth), then the dish photo, then the context.
+    assert [b["type"] for b in content] == ["text", "image", "text", "image", "text"]
+    assert content[1]["source"]["data"] == IMAGES[1].data_b64
+    assert content[3]["source"]["data"] == IMAGES[0].data_b64
+    assert "source of truth" in content[0]["text"]
 
 
 async def test_review_invalid_twice_falls_back_to_plain_text(settings) -> None:
@@ -168,6 +172,21 @@ def test_models_clamp_and_round() -> None:
         {"kcal": 512.6, "protein_g": -3, "health_score": 14, "reply_text": " ok "}
     )
     assert (r.kcal, r.protein_g, r.health_score, r.reply_text) == (513, 0, 10, "ok")
+
+
+def test_review_items_and_estimate_are_parsed() -> None:
+    r = MealReview.model_validate_json(
+        review_json(items=[{"name": "x", "grams": 99.6, "kcal": -5}])
+    )
+    assert (r.items[0].grams, r.items[0].kcal) == (100, 0)
+    assert (r.estimated_kcal, r.macros_from) == (850, "photo")
+
+
+def test_review_schema_puts_photo_estimate_before_final_numbers() -> None:
+    keys = list(REVIEW_SCHEMA["properties"])
+    assert keys.index("items") < keys.index("estimated_kcal") < keys.index("kcal")
+    assert keys.index("screenshot_matches_photo") < keys.index("kcal")
+    assert keys.index("health_score") < keys.index("reply_text")
 
 
 def test_schemas_match_models() -> None:
