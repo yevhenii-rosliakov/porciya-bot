@@ -23,9 +23,33 @@ def classify_json(*roles: str) -> str:
 
 
 def extract_json(kcal: int = 650, confidence: float = 0.95, **overrides) -> str:
-    data = {"kcal": kcal, "protein_g": 40, "fat_g": 20, "carbs_g": 70, "confidence": confidence}
+    data = {
+        "kcal": kcal,
+        "protein_g": 40,
+        "fat_g": 20,
+        "carbs_g": 70,
+        "burned_kcal": 0,
+        "confidence": confidence,
+    }
     data.update(overrides)
     return json.dumps(data)
+
+
+def activity_extract_json(kcal_burned: int = 420, confidence: float = 0.95, **overrides) -> str:
+    data = {
+        "description": "силове тренування",
+        "minutes": 60,
+        "kcal_burned": kcal_burned,
+        "confidence": confidence,
+    }
+    data.update(overrides)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def activity_json(**overrides) -> str:
+    data = {"reply_text": "Залізо тягав, а не телефон 💪", "joke": "залізо"}
+    data.update(overrides)
+    return json.dumps(data, ensure_ascii=False)
 
 
 def review_json(**overrides) -> str:

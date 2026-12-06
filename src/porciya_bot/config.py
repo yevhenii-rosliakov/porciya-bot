@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     model_extract_fallback: str = "claude-sonnet-5-5"
     model_review: str = "claude-sonnet-5-5"
     model_summary: str = "claude-sonnet-5-5"
+    # Comments on a workout screenshot (gym, cardio) in the persona.
+    model_activity: str = "claude-sonnet-5-5"
     model_reply: str = "claude-haiku-5-5"
     extract_min_confidence: float = Field(default=0.7, ge=0, le=1)
 

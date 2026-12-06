@@ -89,7 +89,27 @@ class DailySummary(Base):
     protein_g: Mapped[int] = mapped_column(Integer, default=0)
     fat_g: Mapped[int] = mapped_column(Integer, default=0)
     carbs_g: Mapped[int] = mapped_column(Integer, default=0)
+    # Calories burned by exercise, when the day screenshot shows them.
+    burned_kcal: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(String(16), default="screenshot")
+
+
+class Activity(Base):
+    """A workout (gym, cardio, ...) read off a fitness or calorie-app screenshot."""
+
+    __tablename__ = "activities"
+    __table_args__ = (Index("ix_activities_user_done", "user_id", "done_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    source_message_ids: Mapped[str] = mapped_column(String(256), default="")
+    reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    done_at: Mapped[datetime] = mapped_column(DateTime)
+    description: Mapped[str] = mapped_column(String(256), default="")
+    minutes: Mapped[int] = mapped_column(Integer, default=0)
+    kcal_burned: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Joke(Base):

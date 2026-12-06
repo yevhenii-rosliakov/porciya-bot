@@ -18,6 +18,7 @@ def test_router_defaults_and_overrides(tmp_path) -> None:
         Task.EXTRACT_FALLBACK: "claude-sonnet-5-5",
         Task.REVIEW: "claude-sonnet-5-5",
         Task.SUMMARY: "claude-sonnet-5-5",
+        Task.ACTIVITY: "claude-sonnet-5-5",
         Task.REPLY: "claude-haiku-5-5",
     }
     custom = ModelRouter(make_settings(tmp_path, model_reply="claude-sonnet-5-5"))

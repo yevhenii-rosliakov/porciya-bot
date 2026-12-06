@@ -38,13 +38,14 @@
         "models": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["classify", "extract", "extractFallback", "review", "summary", "reply"],
+          "required": ["classify", "extract", "extractFallback", "review", "summary", "activity", "reply"],
           "properties": {
             "classify": { "type": "string", "minLength": 1 },
             "extract": { "type": "string", "minLength": 1 },
             "extractFallback": { "type": "string", "minLength": 1 },
             "review": { "type": "string", "minLength": 1 },
             "summary": { "type": "string", "minLength": 1 },
+            "activity": { "type": "string", "minLength": 1 },
             "reply": { "type": "string", "minLength": 1 }
           }
         },

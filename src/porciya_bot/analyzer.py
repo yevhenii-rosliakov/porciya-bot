@@ -28,7 +28,14 @@ class InvalidOutput(Exception):
 
 # ---------------------------------------------------------------------------- output models
 
-ImageRoleName = Literal["food_photo", "meal_screenshot", "day_screenshot", "other"]
+ImageRoleName = Literal[
+    "food_photo",
+    "meal_screenshot",
+    "day_screenshot",
+    "activity_screenshot",
+    "menu_photo",
+    "other",
+]
 
 
 def _nonneg_int(v: Any) -> Any:
@@ -63,9 +70,11 @@ class Macros(BaseModel):
     protein_g: int = Field(ge=0)
     fat_g: int = Field(ge=0)
     carbs_g: int = Field(ge=0)
+    # Calories burned by exercise, when a day screenshot shows them (0 otherwise).
+    burned_kcal: int = Field(default=0, ge=0)
     confidence: float = Field(ge=0, le=1)
 
-    @field_validator("kcal", "protein_g", "fat_g", "carbs_g", mode="before")
+    @field_validator("kcal", "protein_g", "fat_g", "carbs_g", "burned_kcal", mode="before")
     @classmethod
     def _round(cls, v: Any) -> Any:
         return _nonneg_int(v)
@@ -84,6 +93,27 @@ class Macros(BaseModel):
             "fat_g": self.fat_g,
             "carbs_g": self.carbs_g,
         }
+
+
+class ActivityLog(BaseModel):
+    """A workout read off a fitness/calorie app screenshot."""
+
+    description: str = ""
+    minutes: int = Field(default=0, ge=0)
+    kcal_burned: int = Field(ge=0)
+    confidence: float = Field(ge=0, le=1)
+
+    @field_validator("minutes", "kcal_burned", mode="before")
+    @classmethod
+    def _round(cls, v: Any) -> Any:
+        return _nonneg_int(v)
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _clamp(cls, v: Any) -> Any:
+        if isinstance(v, int | float):
+            return min(1.0, max(0.0, float(v)))
+        return v
 
 
 class ReviewItem(BaseModel):
@@ -105,7 +135,9 @@ class MealReview(BaseModel):
     items: list[ReviewItem] = Field(default_factory=list)
     estimated_kcal: int = Field(default=0, ge=0)
     # Where kcal/macros come from: the app screenshot (source of truth) or the photo.
-    macros_from: Literal["screenshot", "photo"] = "photo"
+    # Where kcal/macros come from: the app screenshot (source of truth), a restaurant
+    # menu that lists the dish's weight/nutrition, or the photo estimate.
+    macros_from: Literal["screenshot", "menu", "photo"] = "photo"
     kcal: int = Field(default=0, ge=0)
     protein_g: int = Field(default=0, ge=0)
     fat_g: int = Field(default=0, ge=0)
@@ -115,7 +147,10 @@ class MealReview(BaseModel):
     portion_vs_logged: Literal["ok", "underlogged", "overlogged", "unknown"] = "unknown"
     # Does the macro screenshot show the same food as the photo? "mismatch" means the
     # logged numbers are for something else (buckwheat logged, cake on the plate).
-    screenshot_matches_photo: Literal["match", "mismatch", "no_screenshot"] = "no_screenshot"
+    # "no_photo": only the screenshot was sent; it is reviewed on its own.
+    screenshot_matches_photo: Literal["match", "mismatch", "no_screenshot", "no_photo"] = (
+        "no_screenshot"
+    )
     reply_text: str
     # The main punchline, stored to avoid repeating jokes. Empty if no joke was made.
     joke: str = ""
@@ -129,6 +164,16 @@ class MealReview(BaseModel):
     @classmethod
     def _clamp(cls, v: Any) -> Any:
         return _score(v)
+
+    @field_validator("reply_text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        return _non_empty(v)
+
+
+class ActivityReview(BaseModel):
+    reply_text: str
+    joke: str = ""
 
     @field_validator("reply_text")
     @classmethod
@@ -165,7 +210,14 @@ CLASSIFY_SCHEMA: dict[str, Any] = {
                     "index": {"type": "integer"},
                     "role": {
                         "type": "string",
-                        "enum": ["food_photo", "meal_screenshot", "day_screenshot", "other"],
+                        "enum": [
+                            "food_photo",
+                            "meal_screenshot",
+                            "day_screenshot",
+                            "activity_screenshot",
+                            "menu_photo",
+                            "other",
+                        ],
                     },
                 },
                 "required": ["index", "role"],
@@ -184,9 +236,10 @@ EXTRACT_SCHEMA: dict[str, Any] = {
         "protein_g": {"type": "integer"},
         "fat_g": {"type": "integer"},
         "carbs_g": {"type": "integer"},
+        "burned_kcal": {"type": "integer"},
         "confidence": {"type": "number"},
     },
-    "required": ["kcal", "protein_g", "fat_g", "carbs_g", "confidence"],
+    "required": ["kcal", "protein_g", "fat_g", "carbs_g", "burned_kcal", "confidence"],
     "additionalProperties": False,
 }
 
@@ -210,9 +263,9 @@ REVIEW_SCHEMA: dict[str, Any] = {
         "estimated_kcal": {"type": "integer"},
         "screenshot_matches_photo": {
             "type": "string",
-            "enum": ["match", "mismatch", "no_screenshot"],
+            "enum": ["match", "mismatch", "no_screenshot", "no_photo"],
         },
-        "macros_from": {"type": "string", "enum": ["screenshot", "photo"]},
+        "macros_from": {"type": "string", "enum": ["screenshot", "menu", "photo"]},
         "kcal": {"type": "integer"},
         "protein_g": {"type": "integer"},
         "fat_g": {"type": "integer"},
@@ -242,6 +295,28 @@ REVIEW_SCHEMA: dict[str, Any] = {
         "reply_text",
         "joke",
     ],
+    "additionalProperties": False,
+}
+
+ACTIVITY_EXTRACT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "description": {"type": "string"},
+        "minutes": {"type": "integer"},
+        "kcal_burned": {"type": "integer"},
+        "confidence": {"type": "number"},
+    },
+    "required": ["description", "minutes", "kcal_burned", "confidence"],
+    "additionalProperties": False,
+}
+
+ACTIVITY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "reply_text": {"type": "string"},
+        "joke": {"type": "string"},
+    },
+    "required": ["reply_text", "joke"],
     "additionalProperties": False,
 }
 
@@ -288,8 +363,10 @@ class MealContext:
     profile: dict[str, Any] = field(default_factory=dict)
     # Numbers read off the macro screenshot (meal or whole day), if there was one.
     logged_macros: dict[str, int] | None = None
-    # For a short reply: "not_food" or "screenshot_without_photo".
+    # For a short reply: "not_food" or "menu_only".
     situation: str = ""
+    # The workout read off an activity screenshot (description, minutes, kcal_burned).
+    activity: dict[str, Any] | None = None
 
     def to_prompt(self, instruction: str) -> str:
         payload: dict[str, Any] = {
@@ -306,6 +383,8 @@ class MealContext:
             payload["daily_summary_date"] = self.summary_date
         if self.situation:
             payload["situation"] = self.situation
+        if self.activity is not None:
+            payload["activity_from_screenshot"] = self.activity
         notes = self.caption.strip() or "(no caption)"
         return (
             "Context (JSON):\n"
@@ -365,7 +444,7 @@ class ChatContext:
 
 @dataclass
 class ReviewResult:
-    review: MealReview | DayReview | None = None
+    review: MealReview | DayReview | ActivityReview | None = None
     # Plain text reply when structured output failed (not stored).
     fallback_text: str | None = None
 
@@ -386,6 +465,8 @@ class Prompts:
     summary: str
     short: str
     chat: str
+    extract_activity: str
+    activity: str
 
     @classmethod
     def load(cls, prompts_dir: Path) -> Prompts:
@@ -400,6 +481,8 @@ class Prompts:
             summary=read("summary.md"),
             short=read("short.md"),
             chat=read("chat.md"),
+            extract_activity=read("extract_activity.md"),
+            activity=read("activity.md"),
         )
 
 
@@ -455,20 +538,39 @@ class Analyzer:
             *(img.block() for img in images),
             {"type": "text", "text": f"Scope: {scope}. Read {what}."},
         ]
+        return await self._read_screens(self.prompts.extract, content, EXTRACT_SCHEMA, Macros)
+
+    async def extract_activity(self, images: list[ImageData]) -> ActivityLog | None:
+        """Workout(s) and calories burned from fitness/calorie-app screenshot(s)."""
+        content = [
+            *(img.block() for img in images),
+            {"type": "text", "text": "Read the workout(s) and the calories burned."},
+        ]
+        return await self._read_screens(
+            self.prompts.extract_activity, content, ACTIVITY_EXTRACT_SCHEMA, ActivityLog
+        )
+
+    async def _read_screens[R: (Macros, ActivityLog)](
+        self,
+        system: str,
+        content: list[dict[str, Any]],
+        schema: dict[str, Any],
+        model: type[R],
+    ) -> R | None:
+        """Retries once on the fallback model when the first answer is invalid or below
+        the confidence bar. None if neither is usable."""
         for task in (Task.EXTRACT, Task.EXTRACT_FALLBACK):
-            response = await self.llm.call(
-                task, system=self.prompts.extract, content=content, schema=EXTRACT_SCHEMA
-            )
+            response = await self.llm.call(task, system=system, content=content, schema=schema)
             try:
-                macros = _parse(response, Macros)
+                result = _parse(response, model)
             except InvalidOutput as e:
                 log.warning("extraction invalid", extra={"task": str(task), "reason": str(e)})
                 continue
-            if macros.confidence >= self.min_confidence:
-                return macros
+            if result.confidence >= self.min_confidence:
+                return result
             log.info(
                 "extraction low confidence",
-                extra={"task": str(task), "confidence": macros.confidence},
+                extra={"task": str(task), "confidence": result.confidence},
             )
         return None
 
@@ -480,7 +582,7 @@ class Analyzer:
         system: str,
         content: list[dict[str, Any]],
         schema: dict[str, Any],
-        model: type[MealReview] | type[DayReview],
+        model: type[MealReview] | type[DayReview] | type[ActivityReview],
     ) -> ReviewResult:
         for attempt in (1, 2):
             response = await self.llm.call(task, system=system, content=content, schema=schema)
@@ -513,11 +615,16 @@ class Analyzer:
         ctx: MealContext,
         *,
         screenshots: list[ImageData] | None = None,
+        menus: list[ImageData] | None = None,
     ) -> ReviewResult:
-        """Rate the plate. ``screenshots`` are the meal's macro screenshots: they come
-        first, as the source of truth; the reviewer checks they show the same food as the
-        photo, and reads the numbers itself when extraction couldn't
-        (``ctx.logged_macros`` is None). The photo is the second, independent estimate."""
+        """Rate the plate. Images go in order of trust:
+
+        1. ``screenshots`` — the meal's calorie-app screenshots, the source of truth. The
+           reviewer checks they show the same food as the photo, and reads the numbers
+           itself when extraction couldn't (``ctx.logged_macros`` is None).
+        2. ``menus`` — a restaurant menu / dish card: ingredients, weight, sometimes kcal.
+        3. ``food`` — the dish photos, the independent estimate.
+        """
         content: list[dict[str, Any]] = []
         if screenshots:
             note = (
@@ -531,7 +638,25 @@ class Analyzer:
             )
             content.append({"type": "text", "text": note})
             content += [img.block() for img in screenshots]
+        if menus:
+            content.append(
+                {
+                    "type": "text",
+                    "text": "Restaurant menu / dish description for this meal (use its "
+                    "ingredients, weight and any nutrition info for the estimate):",
+                }
+            )
+            content += [img.block() for img in menus]
+        if food and (screenshots or menus):
             content.append({"type": "text", "text": "Photo(s) of the dish:"})
+        elif not food:
+            content.append(
+                {
+                    "type": "text",
+                    "text": "No photo of the dish was sent: review the meal from the "
+                    "screenshot alone (screenshot_matches_photo = no_photo).",
+                }
+            )
         content += [img.block() for img in food]
         content.append({"type": "text", "text": ctx.to_prompt("Review this plate as JSON.")})
         return await self._structured_reply(
@@ -553,10 +678,22 @@ class Analyzer:
             DayReview,
         )
 
+    async def review_activity(self, screenshots: list[ImageData], ctx: MealContext) -> ReviewResult:
+        """Comment on a workout; ``ctx.activity`` holds what extraction read."""
+        content: list[dict[str, Any]] = [img.block() for img in screenshots]
+        content.append({"type": "text", "text": ctx.to_prompt("Comment on this workout as JSON.")})
+        return await self._structured_reply(
+            Task.ACTIVITY,
+            self._persona(self.prompts.activity, ctx.language),
+            content,
+            ACTIVITY_SCHEMA,
+            ActivityReview,
+        )
+
     # -------------------------------------------------------------- short replies
 
     async def short_reply(self, images: list[ImageData], ctx: MealContext) -> str | None:
-        """Not food, or a meal screenshot without the food photo. Nothing is stored."""
+        """Not food, or a restaurant menu without the dish. Nothing is stored."""
         content: list[dict[str, Any]] = [img.block() for img in images]
         content.append({"type": "text", "text": ctx.to_prompt("Write your reply.")})
         response = await self.llm.call(

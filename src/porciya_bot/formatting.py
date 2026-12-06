@@ -16,7 +16,7 @@ def esc(text: str) -> str:
 
 
 def format_today(name: str, totals: DayTotals, lang: str) -> str:
-    if totals.source == "none":
+    if totals.source == "none" and not totals.burned_kcal:
         return t("today.nothing", lang)
     lines = [
         t("today.header", lang, name=esc(name)),
@@ -30,6 +30,10 @@ def format_today(name: str, totals: DayTotals, lang: str) -> str:
         ),
         t("today.meals", lang, count=totals.meals),
     ]
+    if totals.burned_kcal:
+        lines.append(
+            t("today.burned", lang, kcal=totals.burned_kcal, net=totals.kcal - totals.burned_kcal)
+        )
     if totals.source == "summary":
         lines.append(t("today.source_summary", lang))
     return "\n".join(lines)

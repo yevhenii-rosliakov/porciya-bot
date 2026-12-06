@@ -16,7 +16,8 @@ fullnameOverride: ""
 config:
   # Claude model per task. Haiku for cheap/mechanical work, Sonnet for reasoning and the roast.
   models:
-    # Labels each image: food photo / macro screenshot (one meal or whole day) / other.
+    # Labels each image: food photo / macro screenshot (one meal or whole day) / workout
+    # screenshot / other.
     classify: claude-haiku-5-5
     # Reads numbers off macro screenshots into strict JSON.
     extract: claude-haiku-5-5
@@ -26,6 +27,8 @@ config:
     review: claude-sonnet-5-5
     # Roasts a whole-day summary screenshot.
     summary: claude-sonnet-5-5
+    # Comments on a workout screenshot (gym, cardio: calories burned).
+    activity: claude-sonnet-5-5
     # Short replies: not-food/unclear photos, replies to the bot and @mentions.
     reply: claude-haiku-5-5
   extractMinConfidence: 0.7

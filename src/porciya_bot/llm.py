@@ -33,6 +33,7 @@ class Task(StrEnum):
     EXTRACT_FALLBACK = "extract_fallback"
     REVIEW = "review"
     SUMMARY = "summary"
+    ACTIVITY = "activity"
     REPLY = "reply"
 
 
@@ -56,6 +57,7 @@ class ModelRouter:
             Task.EXTRACT_FALLBACK: settings.model_extract_fallback,
             Task.REVIEW: settings.model_review,
             Task.SUMMARY: settings.model_summary,
+            Task.ACTIVITY: settings.model_activity,
             Task.REPLY: settings.model_reply,
         }
         self._max_tokens = settings.max_tokens

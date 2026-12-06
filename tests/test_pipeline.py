@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from datetime import date, datetime
 
 from sqlalchemy import func, select
@@ -7,7 +8,7 @@ from sqlalchemy import func, select
 from porciya_bot import i18n
 from porciya_bot.analyzer import Analyzer, Prompts
 from porciya_bot.db import repo
-from porciya_bot.db.models import DailySummary, Joke, Meal
+from porciya_bot.db.models import Activity, DailySummary, Joke, Meal
 from porciya_bot.llm import LLMClient, ModelRouter
 from porciya_bot.meal_buffer import BufferedMeal, PhotoItem
 from porciya_bot.pipeline import MealPipeline, strip_html
@@ -16,6 +17,8 @@ from porciya_bot.ratelimit import RateLimiter
 from .conftest import ROOT
 from .fakes_anthropic import (
     FakeClient,
+    activity_extract_json,
+    activity_json,
     api_error,
     classify_json,
     day_json,
@@ -223,7 +226,7 @@ async def test_daily_summary_before_cutoff_goes_to_previous_day(
         settings,
         [
             text_response(classify_json("day_screenshot")),
-            text_response(extract_json(kcal=2100)),
+            text_response(extract_json(kcal=2100, burned_kcal=350)),
             text_response(day_json()),
         ],
     )
@@ -232,7 +235,7 @@ async def test_daily_summary_before_cutoff_goes_to_previous_day(
     await p.process(meal(20))
     async with db.session() as s:
         row = (await s.execute(select(DailySummary))).scalar_one()
-    assert (row.date, row.kcal) == (date(2026, 12, 2), 2100)
+    assert (row.date, row.kcal, row.burned_kcal) == (date(2026, 12, 2), 2100, 350)
     assert await count(db, Meal) == 0
     assert models(client) == [HAIKU, HAIKU, SONNET]
     assert '"daily_summary_date": "2026-12-02"' in last_prompt(client)
@@ -272,16 +275,176 @@ async def test_not_food_gets_short_haiku_reply(db, settings, fake_bot) -> None:
     assert fake_bot.sent[0]["text"] == "Кіт не їжа 🐈"
 
 
-async def test_screenshot_without_photo_asks_for_it(db, settings, fake_bot) -> None:
+async def test_screenshot_without_photo_is_stored_and_reviewed(db, settings, fake_bot) -> None:
     p, client = make_pipeline(
         fake_bot,
         db,
         settings,
-        [text_response(classify_json("meal_screenshot")), text_response("Де фото? 📸")],
+        [
+            text_response(classify_json("meal_screenshot")),
+            text_response(extract_json(kcal=540)),
+            text_response(
+                review_json(
+                    kcal=999,
+                    items=[],
+                    estimated_kcal=0,
+                    macros_from="screenshot",
+                    screenshot_matches_photo="no_photo",
+                )
+            ),
+        ],
     )
     await p.process(meal(31))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert models(client) == [HAIKU, HAIKU, SONNET]
+    assert (row.kcal, row.macros_source, row.estimated_kcal) == (540, "screenshot", None)
+    review_content = client.messages.calls[2]["messages"][0]["content"]
+    assert sum(b["type"] == "image" for b in review_content) == 1
+    assert any("No photo of the dish" in b.get("text", "") for b in review_content)
+
+
+def _b64(raw: bytes) -> str:
+    return base64.standard_b64encode(raw).decode("ascii")
+
+
+async def test_restaurant_menu_goes_between_screenshot_and_photo(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo", "menu_photo")),
+            text_response(review_json(kcal=780, macros_from="menu")),
+        ],
+    )
+    await p.process(meal(33, 34))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert models(client) == [HAIKU, SONNET]  # no extraction for a menu
+    assert (row.kcal, row.macros_source) == (780, "menu")
+    content = client.messages.calls[1]["messages"][0]["content"]
+    kinds = [b["type"] for b in content]
+    assert kinds == ["text", "image", "text", "image", "text"]
+    assert "Restaurant menu" in content[0]["text"]
+    assert content[1]["source"]["data"] == _b64(b"\xff\xd8fake-jpeg-f34")  # the menu
+    assert content[3]["source"]["data"] == _b64(b"\xff\xd8fake-jpeg-f33")  # the dish
+
+
+async def test_screenshot_beats_menu_numbers(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo", "menu_photo", "meal_screenshot")),
+            text_response(extract_json(kcal=610)),
+            text_response(review_json(kcal=610, macros_from="screenshot")),
+        ],
+    )
+    await p.process(meal(35, 36, 37))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert (row.kcal, row.macros_source) == (610, "screenshot")
+    texts = [b["text"] for b in client.messages.calls[2]["messages"][0]["content"] if "text" in b]
+    assert texts[0].startswith("Calorie-app screenshot") and "Restaurant menu" in texts[1]
+
+
+async def test_menu_alone_gets_a_short_reply(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [text_response(classify_json("menu_photo")), text_response("Бери салат з тунцем 🥗")],
+    )
+    await p.process(meal(38))
     assert await count(db, Meal) == 0
-    assert '"situation": "screenshot_without_photo"' in last_prompt(client)
+    assert models(client) == [HAIKU, HAIKU]
+    assert '"situation": "menu_only"' in last_prompt(client)
+
+
+async def test_unreadable_screenshot_without_photo_is_not_stored(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("meal_screenshot")),
+            text_response(extract_json(confidence=0.2)),
+            text_response(extract_json(confidence=0.3)),
+        ],
+    )
+    await p.process(meal(32))
+    assert await count(db, Meal) == 0
+    assert models(client) == [HAIKU, HAIKU, SONNET]  # no review call
+    assert "Не можу нормально прочитати" in fake_bot.sent[0]["text"]
+
+
+async def test_activity_screenshot_is_stored_and_counted(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("activity_screenshot")),
+            text_response(activity_extract_json(kcal_burned=420)),
+            text_response(activity_json()),
+            # A meal later that day sees the burned calories in its context.
+            text_response(classify_json("food_photo")),
+            text_response(review_json()),
+        ],
+    )
+    await p.process(meal(40, token="gym"))
+    async with db.session() as s:
+        row = (await s.execute(select(Activity))).scalar_one()
+    assert (row.kcal_burned, row.minutes, row.description) == (420, 60, "силове тренування")
+    assert row.reply_message_id == fake_bot.sent[0]["message_id"]
+    assert models(client) == [HAIKU, HAIKU, SONNET]
+    assert '"activity_from_screenshot"' in last_prompt(client)
+    assert (
+        fake_bot.sent[0]["text"] == "Залізо тягав, а не телефон 💪\n\n🔥 Спалено: <b>420 ккал</b>"
+    )
+    assert await count(db, Meal) == 0
+
+    await p.process(meal(41, token="lunch"))
+    assert '"burned_kcal": 420' in last_prompt(client)
+    assert '"workouts_logged": 1' in last_prompt(client)
+
+
+async def test_unreadable_activity_screenshot_is_not_stored(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("activity_screenshot")),
+            text_response(activity_extract_json(confidence=0.1)),
+            text_response(activity_extract_json(confidence=0.2)),
+        ],
+    )
+    await p.process(meal(42))
+    assert await count(db, Activity) == 0
+    assert "Не можу нормально прочитати" in fake_bot.sent[0]["text"]
+
+
+async def test_revision_from_workout_to_meal_replaces_the_workout(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("activity_screenshot")),
+            text_response(activity_extract_json()),
+            text_response(activity_json()),
+            text_response(classify_json("food_photo", "activity_screenshot")),
+            text_response(review_json()),
+        ],
+    )
+    await p.process(meal(43))
+    await p.process(meal(43, 44, revision=2))
+    assert await count(db, Activity) == 0
+    assert await count(db, Meal) == 1
+    assert len(fake_bot.edited) == 1
 
 
 async def test_unusable_classification_sends_everything_to_review(db, settings, fake_bot) -> None:

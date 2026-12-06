@@ -1,10 +1,12 @@
 # porciya-bot 🍽
 
 A Telegram bot for a group of friends who track what they eat. People post a photo of a meal
-(plus, optionally, a screenshot of the macros from their calorie app). The bot sends the
+and/or a screenshot of the macros from their calorie app (FatSecret, D4F and similar; the
+screenshot's numbers win over the photo), and screenshots of their workouts. The bot sends the
 images to Claude, which rates the plate like a nutritionist (protein/fat/carbs balance,
 what's on it, portion size) and delivers the verdict as a harsh, funny roast in Ukrainian.
-The bot also counts calories: each dish's kcal and macros, plus today's running total.
+The bot also counts calories: each dish's kcal and macros, calories burned in workouts,
+and today's running total (`/today`).
 
 - Python 3.12, aiogram 3, the official `anthropic` SDK (vision + JSON-schema structured output)
 - SQLite (WAL) via SQLAlchemy 2 async + Alembic, with migrations applied on startup
@@ -18,32 +20,44 @@ The bot also counts calories: each dish's kcal and macros, plus today's running 
 2. Each meal goes through a few small Claude calls, each on the model configured for its task
    (see [Models per task](#models-per-task)):
    1. **classify** labels every image: food photo, macro screenshot of one meal, screenshot of
-      the whole day's totals, or other.
+      the whole day's totals, workout screenshot, restaurant menu, or other.
    2. **extract** reads the numbers off any screenshot into strict JSON (kcal, protein, fat,
-      carbs, confidence). If the answer is invalid or below `EXTRACT_MIN_CONFIDENCE`, it is
-      retried once on `MODEL_EXTRACT_FALLBACK`.
+      carbs, burned kcal for a day; or a workout's duration and burned kcal, confidence). If
+      the answer is invalid or below `EXTRACT_MIN_CONFIDENCE`, it is retried once on
+      `MODEL_EXTRACT_FALLBACK`.
    3. Then one of:
-      - **review** — there's a food photo. The model rates the plate and compares it with the
-        logged numbers (portion size, hidden fats and sauces, mismatches). With a screenshot
-        the logged numbers are stored; without one, the model's estimate. If extraction gave
-        up, the reviewer gets the screenshot and reads it itself.
+      - **review** — a food photo and/or a meal screenshot (plus, optionally, a restaurant
+        menu or delivery-app dish card: its ingredients and weight feed the photo estimate,
+        and its kcal, if listed, are used when there's no app screenshot). The screenshot is the source of
+        truth: its numbers are stored. The photo is a second, independent per-component
+        estimate (stored as `estimated_kcal`) used to check the logged numbers; it is stored
+        instead only when there's no screenshot, or the screenshot clearly shows different
+        food. If extraction gave up, the reviewer reads the screenshot itself. A screenshot
+        alone is reviewed and stored too (if its numbers can't be read, nothing is stored).
       - **summary** — only a whole-day screenshot. Saved as that day's **daily summary**,
-        which replaces the sum of meals for that day, and the day gets roasted. If it's posted
-        before `SUMMARY_CUTOFF_HOUR` (04:00), it counts for the previous day.
-      - **reply** — not food, or a meal screenshot without the food photo: a short reply
-        (asking for the photo, in the second case). Nothing is saved.
+        which replaces the sum of meals (and, if it shows them, the burned kcal) for that
+        day, and the day gets roasted. If it's posted before `SUMMARY_CUTOFF_HOUR` (04:00),
+        it counts for the previous day.
+      - **activity** — a workout screenshot (gym, cardio…). Saved as a workout; the burned
+        kcal count fully against the day's budget and are shown to later reviews and in
+        `/today`.
+      - **reply** — not food, or a menu alone (the reply suggests the best pick): a short
+        reply. Nothing is saved.
 3. The bot replies with the review (a score out of 10, what's wrong with the plate, what to
-   swap, the kcal and today's running total), written entirely by the model.
+   swap, the kcal), written by the model; the bot appends the protein/fat/carbs lines (or,
+   for a workout, the burned kcal).
 4. A photo sent after the review but still inside the window (for example, the screenshot 20 s
    after the food) re-analyses the meal with all its images. The stored meal is replaced and
    the review is edited in place.
 
 ## Talking to the bot
 
-- **Profile.** Everyone can tell the bot their age (`/age`), daily activity (`/activity`),
-  anything else about themselves (`/about`: goals, restrictions…) and weight (`/weight`).
-  All of it goes to Claude with every review and chat reply, so the daily need and the roast
-  fit the person. `/profile` shows what the bot knows.
+- **Profile.** Everyone can tell the bot their age (`/age`), sex (`/sex`), height
+  (`/height`), daily activity (`/activity`), anything else about themselves (`/about`:
+  goals, restrictions…) and weight (`/weight`). All of it goes to Claude with every review
+  and chat reply, so the daily need and the roast fit the person. With age, sex, height and
+  weight the bot computes the BMR (Mifflin-St Jeor) itself; Claude applies the activity
+  factor. `/profile` shows what the bot knows.
 - **Weight.** `/weight 102` saves a weigh-in and prints the change in kg and % since the
   previous one, and since the first one.
 - **Replies and mentions.** Reply to one of the bot's messages, or mention `@yourbot` in a
@@ -101,6 +115,7 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `EXTRACT_MIN_CONFIDENCE` | `0.7` | extraction below this is retried on the fallback model |
 | `MODEL_REVIEW` | `claude-sonnet-5-5` | |
 | `MODEL_SUMMARY` | `claude-sonnet-5-5` | |
+| `MODEL_ACTIVITY` | `claude-sonnet-5-5` | |
 | `MODEL_REPLY` | `claude-haiku-5-5` | |
 | `MAX_TOKENS` | `2000` | Output cap for review/summary/reply. Raise it if you see `stop_reason=max_tokens` in logs |
 | `ANTHROPIC_EFFORT` | `medium` | Effort for review/summary/reply, `low`…`max`; medium gives the model room to come up with jokes that land. Classify/extract always run at `low` |
@@ -133,6 +148,7 @@ model from config. No other code names a model.
 | extract | `MODEL_EXTRACT` → `MODEL_EXTRACT_FALLBACK` | Haiku → Sonnet | screenshot numbers to strict JSON |
 | review | `MODEL_REVIEW` | Sonnet | rate the plate against the logged macros, roast |
 | summary | `MODEL_SUMMARY` | Sonnet | roast a whole-day summary screenshot |
+| activity | `MODEL_ACTIVITY` | Sonnet | comment on a workout screenshot |
 | reply | `MODEL_REPLY` | Haiku | not-food replies, replies to the bot, @mentions |
 
 In Helm these are `config.models.*` and `config.extractMinConfidence`.
