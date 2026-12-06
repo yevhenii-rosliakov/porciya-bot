@@ -262,11 +262,15 @@ class MealPipeline:
 
         review = result.review
         stored_meal_id = prev_meal_id
+        numbers: dict[str, int] | None = outcome.macros.as_dict() if outcome.macros else None
         async with self.db.session() as session:
             if isinstance(review, MealReview):
+                # The screenshot is for some other food: its numbers don't describe this
+                # plate, so the photo estimate is stored instead.
+                mismatch = review.screenshot_matches_photo == "mismatch"
                 numbers = (
                     outcome.macros.as_dict()
-                    if outcome.macros
+                    if outcome.macros and not mismatch
                     else {
                         "kcal": review.kcal,
                         "protein_g": review.protein_g,
@@ -276,8 +280,9 @@ class MealPipeline:
                 )
                 # The app screenshot is the source of truth: numbers read by extraction,
                 # else by the reviewer itself (macros_from). Otherwise it's a photo estimate.
-                from_screenshot = outcome.macros is not None or (
-                    outcome.had_screenshot and review.macros_from == "screenshot"
+                from_screenshot = not mismatch and (
+                    outcome.macros is not None
+                    or (outcome.had_screenshot and review.macros_from == "screenshot")
                 )
                 macros_source = "screenshot" if from_screenshot else "estimate"
                 if replaced_id:
@@ -312,9 +317,16 @@ class MealPipeline:
             await repo.add_joke(session, meal.user_id, review.joke)
             await session.commit()
 
-        reply_id = await self.send_html(
-            chat_id, review.reply_text, reply_to=reply_to, edit_id=edit_id
-        )
+        text = review.reply_text
+        if numbers is not None:
+            text += "\n\n" + t(
+                "macros_line",
+                lang,
+                protein=numbers["protein_g"],
+                fat=numbers["fat_g"],
+                carbs=numbers["carbs_g"],
+            )
+        reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
         if outcome.kind == "meal" and stored_meal_id and reply_id:
             async with self.db.session() as session:
                 row = await session.get(Meal, stored_meal_id)
@@ -354,9 +366,7 @@ class MealPipeline:
         if food:
             macros = await self.analyzer.extract(meal_screens, "meal") if meal_screens else None
             ctx.logged_macros = macros.as_dict() if macros else None
-            result = await self.analyzer.review(
-                food, ctx, unread_screenshots=meal_screens if macros is None else None
-            )
+            result = await self.analyzer.review(food, ctx, screenshots=meal_screens or None)
             return _Outcome("meal", result, macros, had_screenshot=bool(meal_screens))
 
         if day_screens:

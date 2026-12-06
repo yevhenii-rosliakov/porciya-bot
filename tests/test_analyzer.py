@@ -105,9 +105,9 @@ async def test_review_on_sonnet_with_context(settings) -> None:
     assert '"logged_macros_from_screenshot"' in prompt and "<caption>" in prompt
 
 
-async def test_review_reads_unread_screenshots_itself(settings) -> None:
+async def test_review_sees_the_screenshots(settings) -> None:
     analyzer, client = make_analyzer(settings, [text_response(review_json())])
-    await analyzer.review(IMAGES[:1], CTX, unread_screenshots=IMAGES[1:])
+    await analyzer.review(IMAGES[:1], CTX, screenshots=IMAGES[1:])
     content = client.messages.calls[0]["messages"][0]["content"]
     # Screenshots come first (source of truth), then the dish photo, then the context.
     assert [b["type"] for b in content] == ["text", "image", "text", "image", "text"]
@@ -185,6 +185,7 @@ def test_review_items_and_estimate_are_parsed() -> None:
 def test_review_schema_puts_photo_estimate_before_final_numbers() -> None:
     keys = list(REVIEW_SCHEMA["properties"])
     assert keys.index("items") < keys.index("estimated_kcal") < keys.index("kcal")
+    assert keys.index("screenshot_matches_photo") < keys.index("kcal")
     assert keys.index("health_score") < keys.index("reply_text")
 
 

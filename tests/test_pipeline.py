@@ -77,8 +77,11 @@ async def test_food_photo_only_is_estimated_by_sonnet(db, settings, fake_bot) ->
     assert row.estimated_kcal == 850
     assert row.reply_message_id == fake_bot.sent[0]["message_id"]
     assert jokes == ["фея похудея"]
-    # The whole message is Claude's text: no bot-made footer is appended.
-    assert fake_bot.sent[0]["text"] == "О, фея похудея прилетіла 🧚"
+    # Claude's text, then the macro lines the bot appends.
+    assert fake_bot.sent[0]["text"] == (
+        "О, фея похудея прилетіла 🧚\n\n"
+        "Білки: <b>35 г</b>\nЖири: <b>45 г</b>\nВуглеводи: <b>70 г</b>"
+    )
     assert fake_bot.sent[0]["reply_parameters"].message_id == 10
 
 
@@ -96,6 +99,7 @@ async def test_photo_and_screenshot_store_logged_numbers(db, settings, fake_bot)
                     estimated_kcal=900,
                     macros_from="screenshot",
                     portion_vs_logged="underlogged",
+                    screenshot_matches_photo="match",
                 )
             ),
         ],
@@ -109,8 +113,42 @@ async def test_photo_and_screenshot_store_logged_numbers(db, settings, fake_bot)
     assert row.estimated_kcal == 900
     assert row.source_message_ids == "10,11"
     review_content = client.messages.calls[2]["messages"][0]["content"]
-    assert sum(b["type"] == "image" for b in review_content) == 1  # only the food photo
+    # The reviewer sees the screenshot too, to check it matches the plate.
+    assert sum(b["type"] == "image" for b in review_content) == 2
     assert '"logged_macros_from_screenshot"' in last_prompt(client)
+    # The macro lines carry the screenshot's numbers, not the reviewer's.
+    assert fake_bot.sent[0]["text"].endswith(
+        "Білки: <b>40 г</b>\nЖири: <b>20 г</b>\nВуглеводи: <b>70 г</b>"
+    )
+
+
+async def test_screenshot_of_other_food_stores_the_photo_estimate(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("meal_screenshot", "food_photo")),
+            text_response(extract_json(kcal=300)),  # buckwheat logged...
+            text_response(
+                review_json(  # ...cake on the plate
+                    dish="Торт",
+                    kcal=900,
+                    protein_g=10,
+                    fat_g=50,
+                    carbs_g=100,
+                    screenshot_matches_photo="mismatch",
+                )
+            ),
+        ],
+    )
+    await p.process(meal(10, 11))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert (row.kcal, row.fat_g, row.macros_source) == (900, 50, "estimate")
+    assert fake_bot.sent[0]["text"].endswith(
+        "Білки: <b>10 г</b>\nЖири: <b>50 г</b>\nВуглеводи: <b>100 г</b>"
+    )
 
 
 async def test_unreadable_meal_screenshot_goes_to_the_reviewer(db, settings, fake_bot) -> None:
@@ -198,7 +236,9 @@ async def test_daily_summary_before_cutoff_goes_to_previous_day(
     assert await count(db, Meal) == 0
     assert models(client) == [HAIKU, HAIKU, SONNET]
     assert '"daily_summary_date": "2026-12-02"' in last_prompt(client)
-    assert fake_bot.sent[0]["text"] == "День так собі, 4/10"
+    assert fake_bot.sent[0]["text"] == (
+        "День так собі, 4/10\n\nБілки: <b>40 г</b>\nЖири: <b>20 г</b>\nВуглеводи: <b>70 г</b>"
+    )
 
 
 async def test_unreadable_day_screenshot_is_not_stored(db, settings, fake_bot) -> None:
