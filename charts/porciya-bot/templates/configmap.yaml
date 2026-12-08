@@ -29,6 +29,7 @@ data:
   DEFAULT_LANGUAGE: {{ .Values.config.defaultLanguage | quote }}
   MEAL_WINDOW_SECONDS: {{ .Values.config.mealWindowSeconds | quote }}
   DEBOUNCE_SECONDS: {{ .Values.config.debounceSeconds | quote }}
+  RESEND_WINDOW_MINUTES: {{ .Values.config.resendWindowMinutes | quote }}
   RATE_LIMIT_PER_HOUR: {{ .Values.config.rateLimitPerHour | quote }}
   SUMMARY_CUTOFF_HOUR: {{ .Values.config.summaryCutoffHour | quote }}
   LOG_LEVEL: {{ .Values.config.logLevel | quote }}

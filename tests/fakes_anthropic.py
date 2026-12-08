@@ -71,6 +71,7 @@ def review_json(**overrides) -> str:
         "is_junk": True,
         "portion_vs_logged": "unknown",
         "screenshot_matches_photo": "no_screenshot",
+        "same_meal_as_previous": False,
         "reply_text": "О, фея похудея прилетіла 🧚",
         "joke": "фея похудея",
     }

@@ -11,6 +11,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from aiogram import Bot
 from aiogram.enums import ChatAction, ParseMode
@@ -233,6 +234,16 @@ class MealPipeline:
             )
             jokes = await repo.recent_jokes(session, user.id, s.joke_history_size)
             profile = profile_payload(user, await repo.weights(session, user.id))
+            previous = (
+                await repo.latest_meal(
+                    session,
+                    user.id,
+                    now_utc - timedelta(minutes=s.resend_window_minutes),
+                    exclude_id=replaced_id,
+                )
+                if s.resend_window_minutes
+                else None
+            )
             await session.commit()
 
         ctx = MealContext(
@@ -254,8 +265,23 @@ class MealPipeline:
             profile=profile,
         )
 
+        previous_meal = (
+            {
+                "dish": previous.dish,
+                "minutes_ago": max(0, round((now_utc - previous.eaten_at).total_seconds() / 60)),
+                "kcal": previous.kcal,
+                "protein_g": previous.protein_g,
+                "fat_g": previous.fat_g,
+                "carbs_g": previous.carbs_g,
+                "macros_from": previous.macros_source,
+                "health_score": previous.health_score,
+            }
+            if previous is not None
+            else None
+        )
+
         try:
-            outcome = await self._analyze(images, ctx, now_local, lang)
+            outcome = await self._analyze(images, ctx, now_local, lang, previous_meal)
         except AnalyzerError as e:
             log.error("analysis failed", extra={"chat_id": chat_id, "err": str(e)})
             await self.send_html(chat_id, t("errors.api", lang), reply_to=reply_to)
@@ -288,6 +314,12 @@ class MealPipeline:
             if replaced_activity_id:
                 await repo.delete_activity(session, replaced_activity_id)
             if isinstance(review, MealReview):
+                # The same meal resent with corrections replaces the earlier one (and keeps
+                # its time) instead of being counted twice.
+                eaten_at = now_utc
+                if review.same_meal_as_previous and previous is not None:
+                    await repo.delete_meal(session, previous.id)
+                    eaten_at = previous.eaten_at
                 # The screenshot is for some other food: its numbers don't describe this
                 # plate, so the photo estimate is stored instead.
                 mismatch = review.screenshot_matches_photo == "mismatch"
@@ -320,7 +352,7 @@ class MealPipeline:
                         chat_id=chat_id,
                         message_id=meal.first_message_id,
                         source_message_ids=",".join(str(m) for m in meal.message_ids),
-                        eaten_at=now_utc,
+                        eaten_at=eaten_at,
                         dish=review.dish[:256],
                         **numbers,
                         macros_source=macros_source,
@@ -397,11 +429,17 @@ class MealPipeline:
                 "kind": outcome.kind,
                 "images": len(images),
                 "rev": meal.revision,
+                "resent": isinstance(review, MealReview) and review.same_meal_as_previous,
             },
         )
 
     async def _analyze(
-        self, images: list[ImageData], ctx: MealContext, now_local: datetime, lang: str
+        self,
+        images: list[ImageData],
+        ctx: MealContext,
+        now_local: datetime,
+        lang: str,
+        previous_meal: dict[str, Any] | None = None,
     ) -> _Outcome:
         """classify → (extract) → review / day summary / short reply."""
         roles = await self.analyzer.classify(images)
@@ -427,6 +465,7 @@ class MealPipeline:
                 # A screenshot alone is reviewed only if its numbers could be read.
                 return _Outcome("unreadable", text=t("errors.unreadable_screenshot", lang))
             ctx.logged_macros = macros.as_dict() if macros else None
+            ctx.previous_meal = previous_meal
             result = await self.analyzer.review(
                 food, ctx, screenshots=meal_screens or None, menus=menus or None
             )

@@ -49,6 +49,10 @@ and today's running total (`/today`).
 4. A photo sent after the review but still inside the window (for example, the screenshot 20 s
    after the food) re-analyses the meal with all its images. The stored meal is replaced and
    the review is edited in place.
+5. A meal posted later (within `RESEND_WINDOW_MINUTES` of the previous one) is shown to the
+   reviewer together with the previous meal. If it is the same food resent with corrections
+   (a fixed screenshot, an adjusted portion), the earlier meal is replaced instead of being
+   counted twice, and the reply speaks to what changed.
 
 ## Talking to the bot
 
@@ -129,6 +133,7 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `TIMEZONE` | `Europe/Warsaw` | sets day boundaries |
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
 | `MEAL_WINDOW_SECONDS` / `DEBOUNCE_SECONDS` | `60` / `5` | |
+| `RESEND_WINDOW_MINUTES` | `120` | a meal resent with corrections within this time replaces the earlier one instead of counting twice; `0` turns it off |
 | `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour |
 | `SUMMARY_CUTOFF_HOUR` | `4` | |
 | `LOG_LEVEL` | `INFO` | JSON logs to stdout |

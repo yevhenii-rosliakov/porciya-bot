@@ -108,6 +108,22 @@ async def delete_meal(session: AsyncSession, meal_id: int) -> None:
     await session.execute(delete(Meal).where(Meal.id == meal_id))
 
 
+async def latest_meal(
+    session: AsyncSession,
+    user_id: int,
+    since_utc: datetime,
+    *,
+    exclude_id: int | None = None,
+) -> Meal | None:
+    """The user's most recent meal eaten at or after ``since_utc``."""
+    stmt = select(Meal).where(
+        Meal.user_id == user_id, Meal.kind == "meal", Meal.eaten_at >= since_utc
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Meal.id != exclude_id)
+    return await session.scalar(stmt.order_by(Meal.eaten_at.desc(), Meal.id.desc()).limit(1))
+
+
 async def meals_between(
     session: AsyncSession,
     start_utc: datetime,

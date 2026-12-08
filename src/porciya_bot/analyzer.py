@@ -157,6 +157,8 @@ class MealReview(BaseModel):
     screenshot_matches_photo: Literal["match", "mismatch", "no_screenshot", "no_photo"] = (
         "no_screenshot"
     )
+    # The same meal as ``previous_meal`` resent with corrections: it replaces that one.
+    same_meal_as_previous: bool = False
     reply_text: str
     # The main punchline, stored to avoid repeating jokes. Empty if no joke was made.
     joke: str = ""
@@ -294,6 +296,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
             "type": "string",
             "enum": ["ok", "underlogged", "overlogged", "unknown"],
         },
+        "same_meal_as_previous": {"type": "boolean"},
         "reply_text": {"type": "string"},
         "joke": {"type": "string"},
     },
@@ -311,6 +314,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
         "health_score",
         "is_junk",
         "portion_vs_logged",
+        "same_meal_as_previous",
         "reply_text",
         "joke",
     ],
@@ -386,6 +390,8 @@ class MealContext:
     situation: str = ""
     # The workout read off an activity screenshot (description, minutes, kcal_burned).
     activity: dict[str, Any] | None = None
+    # The user's previous meal, if recent: the new one may be the same meal resent.
+    previous_meal: dict[str, Any] | None = None
 
     def to_prompt(self, instruction: str) -> str:
         payload: dict[str, Any] = {
@@ -404,6 +410,8 @@ class MealContext:
             payload["situation"] = self.situation
         if self.activity is not None:
             payload["activity_from_screenshot"] = self.activity
+        if self.previous_meal is not None:
+            payload["previous_meal"] = self.previous_meal
         notes = self.caption.strip() or "(no caption)"
         return (
             "Context (JSON):\n"
