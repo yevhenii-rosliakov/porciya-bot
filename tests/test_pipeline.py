@@ -125,6 +125,60 @@ async def test_photo_and_screenshot_store_logged_numbers(db, settings, fake_bot)
     )
 
 
+async def test_logged_weight_is_shown_above_the_macros(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("meal_screenshot", "food_photo")),
+            text_response(extract_json(kcal=688, weight_g=646)),
+            text_response(review_json(macros_from="screenshot", screenshot_matches_photo="match")),
+        ],
+    )
+    await p.process(meal(10, 11))
+    assert fake_bot.sent[0]["text"].endswith(
+        "Вага порції: <b>646 г</b>\nБілки: <b>40 г</b>\nЖири: <b>20 г</b>\nВуглеводи: <b>70 г</b>"
+    )
+
+
+async def test_weight_read_by_the_reviewer_is_shown(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("meal_screenshot", "food_photo")),
+            text_response(extract_json(confidence=0.2)),
+            text_response(extract_json(confidence=0.2)),
+            text_response(
+                review_json(
+                    macros_from="screenshot",
+                    screenshot_matches_photo="match",
+                    logged_weight_g=300,
+                )
+            ),
+        ],
+    )
+    await p.process(meal(10, 11))
+    assert "Вага порції: <b>300 г</b>\nБілки:" in fake_bot.sent[0]["text"]
+
+
+async def test_no_weight_line_for_a_photo_estimate(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("meal_screenshot", "food_photo")),
+            text_response(extract_json(kcal=300, weight_g=250)),
+            text_response(review_json(screenshot_matches_photo="mismatch")),
+        ],
+    )
+    await p.process(meal(10, 11))
+    assert "Вага" not in fake_bot.sent[0]["text"]
+
+
 async def test_screenshot_of_other_food_stores_the_photo_estimate(db, settings, fake_bot) -> None:
     p, _ = make_pipeline(
         fake_bot,

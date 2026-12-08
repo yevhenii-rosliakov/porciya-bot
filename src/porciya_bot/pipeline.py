@@ -278,6 +278,7 @@ class MealPipeline:
             return
 
         review = result.review
+        weight_g = 0  # grams logged in the app, shown above the macro lines
         stored_meal_id: int | None = None
         stored_activity_id: int | None = None
         numbers: dict[str, int] | None = outcome.macros.as_dict() if outcome.macros else None
@@ -310,6 +311,8 @@ class MealPipeline:
                 macros_source = (
                     "screenshot" if from_screenshot else "menu" if from_menu else "estimate"
                 )
+                if from_screenshot:
+                    weight_g = outcome.macros.weight_g if outcome.macros else review.logged_weight_g
                 row = await repo.add_meal(
                     session,
                     Meal(
@@ -361,12 +364,17 @@ class MealPipeline:
         if outcome.activity is not None:
             text += "\n\n" + t("activity_line", lang, kcal=outcome.activity.kcal_burned)
         if numbers is not None:
-            text += "\n\n" + t(
-                "macros_line",
-                lang,
-                protein=numbers["protein_g"],
-                fat=numbers["fat_g"],
-                carbs=numbers["carbs_g"],
+            weight = t("weight_line", lang, grams=weight_g) + "\n" if weight_g else ""
+            text += (
+                "\n\n"
+                + weight
+                + t(
+                    "macros_line",
+                    lang,
+                    protein=numbers["protein_g"],
+                    fat=numbers["fat_g"],
+                    carbs=numbers["carbs_g"],
+                )
             )
         reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
         if reply_id and (stored_meal_id or stored_activity_id):
