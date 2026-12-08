@@ -72,9 +72,13 @@ class Macros(BaseModel):
     carbs_g: int = Field(ge=0)
     # Calories burned by exercise, when a day screenshot shows them (0 otherwise).
     burned_kcal: int = Field(default=0, ge=0)
+    # Total grams logged for the meal (sum of the items' weights), 0 if not shown.
+    weight_g: int = Field(default=0, ge=0)
     confidence: float = Field(ge=0, le=1)
 
-    @field_validator("kcal", "protein_g", "fat_g", "carbs_g", "burned_kcal", mode="before")
+    @field_validator(
+        "kcal", "protein_g", "fat_g", "carbs_g", "burned_kcal", "weight_g", mode="before"
+    )
     @classmethod
     def _round(cls, v: Any) -> Any:
         return _nonneg_int(v)
@@ -142,6 +146,8 @@ class MealReview(BaseModel):
     protein_g: int = Field(default=0, ge=0)
     fat_g: int = Field(default=0, ge=0)
     carbs_g: int = Field(default=0, ge=0)
+    # Total grams on the app screenshot, read by the reviewer itself (0 if not shown).
+    logged_weight_g: int = Field(default=0, ge=0)
     health_score: int = Field(default=5, ge=1, le=10)
     is_junk: bool = False
     portion_vs_logged: Literal["ok", "underlogged", "overlogged", "unknown"] = "unknown"
@@ -155,7 +161,9 @@ class MealReview(BaseModel):
     # The main punchline, stored to avoid repeating jokes. Empty if no joke was made.
     joke: str = ""
 
-    @field_validator("estimated_kcal", "kcal", "protein_g", "fat_g", "carbs_g", mode="before")
+    @field_validator(
+        "estimated_kcal", "kcal", "protein_g", "fat_g", "carbs_g", "logged_weight_g", mode="before"
+    )
     @classmethod
     def _round(cls, v: Any) -> Any:
         return _nonneg_int(v)
@@ -237,9 +245,18 @@ EXTRACT_SCHEMA: dict[str, Any] = {
         "fat_g": {"type": "integer"},
         "carbs_g": {"type": "integer"},
         "burned_kcal": {"type": "integer"},
+        "weight_g": {"type": "integer"},
         "confidence": {"type": "number"},
     },
-    "required": ["kcal", "protein_g", "fat_g", "carbs_g", "burned_kcal", "confidence"],
+    "required": [
+        "kcal",
+        "protein_g",
+        "fat_g",
+        "carbs_g",
+        "burned_kcal",
+        "weight_g",
+        "confidence",
+    ],
     "additionalProperties": False,
 }
 
@@ -270,6 +287,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
         "protein_g": {"type": "integer"},
         "fat_g": {"type": "integer"},
         "carbs_g": {"type": "integer"},
+        "logged_weight_g": {"type": "integer"},
         "health_score": {"type": "integer"},
         "is_junk": {"type": "boolean"},
         "portion_vs_logged": {
@@ -289,6 +307,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
         "protein_g",
         "fat_g",
         "carbs_g",
+        "logged_weight_g",
         "health_score",
         "is_junk",
         "portion_vs_logged",

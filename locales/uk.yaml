@@ -80,6 +80,7 @@ weight:
 
 # Appended by the bot to every plate and day review.
 activity_line: "🔥 Спалено: <b>{kcal} ккал</b>"
+weight_line: "Вага порції: <b>{grams} г</b>"
 macros_line: "Білки: <b>{protein} г</b>\nЖири: <b>{fat} г</b>\nВуглеводи: <b>{carbs} г</b>"
 
 whatsnew:
