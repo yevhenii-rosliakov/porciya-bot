@@ -63,6 +63,9 @@ class Settings(BaseSettings):
 
     meal_window_seconds: float = Field(default=60, gt=0)
     debounce_seconds: float = Field(default=5, gt=0)
+    # A meal posted within this many minutes of the user's previous one is shown to the
+    # reviewer, which decides whether it is the same meal resent with corrections.
+    resend_window_minutes: int = Field(default=120, ge=0)
     max_images_per_meal: int = Field(default=4, ge=1, le=10)
     rate_limit_per_hour: int = Field(default=20, ge=1)
     joke_history_size: int = Field(default=10, ge=0)

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import base64
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 
 from porciya_bot import i18n
 from porciya_bot.analyzer import Analyzer, Prompts
 from porciya_bot.db import repo
-from porciya_bot.db.models import Activity, DailySummary, Joke, Meal
+from porciya_bot.db.models import Activity, DailySummary, Joke, Meal, utcnow
 from porciya_bot.llm import LLMClient, ModelRouter
 from porciya_bot.meal_buffer import BufferedMeal, PhotoItem
 from porciya_bot.pipeline import MealPipeline, strip_html
@@ -26,7 +26,7 @@ from .fakes_anthropic import (
     review_json,
     text_response,
 )
-from .helpers import add_user
+from .helpers import add_meal, add_user
 
 HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
 
@@ -267,8 +267,76 @@ async def test_revision_replaces_meal_and_edits_reply(db, settings, fake_bot) ->
         rows = list((await s.execute(select(Meal))).scalars())
     assert len(rows) == 1 and rows[0].kcal == 650 and rows[0].source_message_ids == "10,12"
     assert len(fake_bot.sent) == 1 and len(fake_bot.edited) == 1
-    # The replaced meal is excluded from the "today so far" total given to Claude.
+    # The replaced meal is excluded from the "today so far" total given to Claude, and
+    # isn't offered as a "previous meal" either.
     assert '"kcal": 0' in last_prompt(client)
+    assert '"previous_meal"' not in last_prompt(client)
+
+
+async def test_same_meal_resent_replaces_the_previous_one(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo")),
+            text_response(review_json(kcal=900, dish="Обід")),
+            text_response(classify_json("food_photo")),
+            text_response(review_json(kcal=700, dish="Обід", same_meal_as_previous=True)),
+        ],
+    )
+    await p.process(meal(10))
+    async with db.session() as s:
+        first = (await s.execute(select(Meal))).scalar_one()
+        first_eaten_at = first.eaten_at
+    # A new message (new token): not a buffer revision.
+    await p.process(meal(20, token="t2"))
+    async with db.session() as s:
+        rows = list((await s.execute(select(Meal))).scalars())
+    assert len(rows) == 1 and rows[0].kcal == 700 and rows[0].source_message_ids == "20"
+    # The corrected meal keeps the time of the original.
+    assert rows[0].eaten_at == first_eaten_at
+    prompt = last_prompt(client)
+    assert '"previous_meal"' in prompt and '"dish": "Обід"' in prompt
+    # A new reply to the new photo, the old review is left alone.
+    assert len(fake_bot.sent) == 2 and not fake_bot.edited
+
+
+async def test_different_meal_keeps_the_previous_one(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo")),
+            text_response(review_json(kcal=900)),
+            text_response(classify_json("food_photo")),
+            text_response(review_json(kcal=300, same_meal_as_previous=False)),
+        ],
+    )
+    await p.process(meal(10))
+    await p.process(meal(20, token="t2"))
+    assert await count(db, Meal) == 2
+
+
+async def test_old_meal_is_not_offered_as_previous(db, settings, fake_bot) -> None:
+    async with db.session() as s:
+        await add_user(s, 7)
+        await add_meal(s, 7, utcnow() - timedelta(minutes=settings.resend_window_minutes + 5))
+        await s.commit()
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo")),
+            # Even if the reviewer claims so, there is nothing to replace.
+            text_response(review_json(same_meal_as_previous=True)),
+        ],
+    )
+    await p.process(meal(10))
+    assert '"previous_meal"' not in last_prompt(client)
+    assert await count(db, Meal) == 2
 
 
 async def test_daily_summary_before_cutoff_goes_to_previous_day(

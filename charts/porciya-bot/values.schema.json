@@ -60,6 +60,7 @@
         "defaultLanguage": { "type": "string", "minLength": 2 },
         "mealWindowSeconds": { "type": "number", "exclusiveMinimum": 0 },
         "debounceSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "resendWindowMinutes": { "type": "integer", "minimum": 0 },
         "rateLimitPerHour": { "type": "integer", "minimum": 1 },
         "summaryCutoffHour": { "type": "integer", "minimum": 0, "maximum": 12 },
         "logLevel": { "type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] }

@@ -45,6 +45,7 @@ config:
   defaultLanguage: uk
   mealWindowSeconds: 60
   debounceSeconds: 5
+  resendWindowMinutes: 120
   rateLimitPerHour: 20
   summaryCutoffHour: 4
   logLevel: INFO
