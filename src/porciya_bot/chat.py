@@ -49,6 +49,18 @@ def mentions_bot(message: Message, me: BotIdentity) -> bool:
     return False
 
 
+def mentions_someone_else(message: Message, me: BotIdentity) -> bool:
+    """The message tags a person other than the bot (@username or a name link)."""
+    text = _text_of(message)
+    for ent in message.entities or message.caption_entities or []:
+        if ent.type == "mention":
+            if ent.extract_from(text).lstrip("@").lower() != me.username.lower():
+                return True
+        elif ent.type == "text_mention" and ent.user is not None and ent.user.id != me.id:
+            return True
+    return False
+
+
 def is_reply_to_bot(message: Message, me: BotIdentity) -> bool:
     target = message.reply_to_message
     return bool(target and target.from_user and target.from_user.id == me.id)

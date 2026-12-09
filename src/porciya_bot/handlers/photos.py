@@ -1,11 +1,20 @@
-"""Photo / image-document handlers: feed the meal buffer."""
+"""Photo / image-document handlers: feed the meal buffer.
+
+A photo whose caption tags another person (not the bot) is meant for them, not for the
+bot: it is ignored, together with the rest of its album.
+"""
 
 from __future__ import annotations
+
+from collections import deque
 
 from aiogram import F, Router
 from aiogram.types import Message
 
+from ..chat import BotIdentity, mentions_bot, mentions_someone_else
 from ..meal_buffer import MealBuffer, PhotoItem
+
+_SKIPPED_ALBUMS_KEPT = 256
 
 
 def photo_item_from_message(message: Message) -> PhotoItem | None:
@@ -31,12 +40,25 @@ def photo_item_from_message(message: Message) -> PhotoItem | None:
     return None
 
 
-def build_router(buffer: MealBuffer) -> Router:
+def addressed_to_someone_else(message: Message, me: BotIdentity) -> bool:
+    return mentions_someone_else(message, me) and not mentions_bot(message, me)
+
+
+def build_router(buffer: MealBuffer, me: BotIdentity) -> Router:
     router = Router(name="photos")
+    # Albums whose captioned photo tagged someone else: their other photos are skipped too.
+    skipped_albums: deque[str] = deque(maxlen=_SKIPPED_ALBUMS_KEPT)
 
     @router.message(F.photo | F.document.mime_type.startswith("image/"))
     async def on_photo(message: Message) -> None:
         if message.from_user is None or message.from_user.is_bot:
+            return
+        album = message.media_group_id
+        if album and album in skipped_albums:
+            return
+        if addressed_to_someone_else(message, me):
+            if album:
+                skipped_albums.append(album)
             return
         item = photo_item_from_message(message)
         if item is None:
