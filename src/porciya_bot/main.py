@@ -98,6 +98,7 @@ async def amain(settings: Settings) -> None:
         max_images=settings.max_images_per_meal,
     )
 
+    identity = BotIdentity(id=me.id, username=me.username or "")
     responder = ChatResponder(
         bot,
         db,
@@ -105,14 +106,14 @@ async def amain(settings: Settings) -> None:
         settings,
         RateLimiter(settings.rate_limit_per_hour),
         pipeline,
-        BotIdentity(id=me.id, username=me.username or ""),
+        identity,
     )
     releases = load_changelog(settings.changelog_path)
 
     dp = Dispatcher()
     dp.message.outer_middleware(AllowlistMiddleware(settings))
     dp.include_router(commands.build_router(settings, db))
-    dp.include_router(photos.build_router(buffer))
+    dp.include_router(photos.build_router(buffer, identity))
     dp.include_router(chat.build_router(responder))
 
     @dp.startup()
