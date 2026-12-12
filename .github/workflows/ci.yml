@@ -79,6 +79,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
       - name: Build
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -100,6 +101,8 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
       - name: Grype image scan
+        # Run even if Trivy failed, so both reports show up; skip only if there is no image.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: porciya-bot:ci
