@@ -8,7 +8,7 @@ what's on it, portion size) and delivers the verdict as a harsh, funny roast in 
 The bot also counts calories: each dish's kcal and macros, calories burned in workouts,
 and today's running total (`/today`).
 
-- Python 3.12, aiogram 3, the official `anthropic` SDK (vision + JSON-schema structured output)
+- Python 3.15, aiogram 3, the official `anthropic` SDK (vision + JSON-schema structured output)
 - SQLite (WAL) via SQLAlchemy 2 async + Alembic, with migrations applied on startup
 - Docker image (amd64/arm64), docker-compose, Helm chart, GitHub Actions
 

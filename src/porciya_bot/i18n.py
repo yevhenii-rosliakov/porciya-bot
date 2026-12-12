@@ -76,6 +76,6 @@ def t(key: str, lang: str | None = None, *, rng: random.Random | None = None, **
     if kwargs:
         try:
             return text.format(**kwargs)
-        except (KeyError, IndexError, ValueError):
+        except KeyError, IndexError, ValueError:
             log.warning("bad i18n format args", extra={"key": key})
     return text
