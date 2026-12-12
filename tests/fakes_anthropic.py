@@ -30,6 +30,7 @@ def extract_json(kcal: int = 650, confidence: float = 0.95, **overrides) -> str:
         "carbs_g": 70,
         "burned_kcal": 0,
         "weight_g": 0,
+        "macros_shown": True,
         "confidence": confidence,
     }
     data.update(overrides)

@@ -74,6 +74,9 @@ class Macros(BaseModel):
     burned_kcal: int = Field(default=0, ge=0)
     # Total grams logged for the meal (sum of the items' weights), 0 if not shown.
     weight_g: int = Field(default=0, ge=0)
+    # False when the screenshot shows kcal but no protein/fat/carbs (many apps' meal
+    # lists): protein_g/fat_g/carbs_g are then 0 and must be estimated elsewhere.
+    macros_shown: bool = True
     confidence: float = Field(ge=0, le=1)
 
     @field_validator(
@@ -97,6 +100,10 @@ class Macros(BaseModel):
             "fat_g": self.fat_g,
             "carbs_g": self.carbs_g,
         }
+
+    def logged(self) -> dict[str, int]:
+        """What the screenshot actually shows: kcal only when it has no macros."""
+        return self.as_dict() if self.macros_shown else {"kcal": self.kcal}
 
 
 class ActivityLog(BaseModel):
@@ -248,6 +255,7 @@ EXTRACT_SCHEMA: dict[str, Any] = {
         "carbs_g": {"type": "integer"},
         "burned_kcal": {"type": "integer"},
         "weight_g": {"type": "integer"},
+        "macros_shown": {"type": "boolean"},
         "confidence": {"type": "number"},
     },
     "required": [
@@ -257,6 +265,7 @@ EXTRACT_SCHEMA: dict[str, Any] = {
         "carbs_g",
         "burned_kcal",
         "weight_g",
+        "macros_shown",
         "confidence",
     ],
     "additionalProperties": False,
