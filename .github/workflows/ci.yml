@@ -22,7 +22,7 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --frozen --python 3.12
+        run: uv sync --frozen --python 3.15
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
