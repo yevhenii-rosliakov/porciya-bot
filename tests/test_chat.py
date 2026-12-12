@@ -15,7 +15,7 @@ from porciya_bot.chat import (
 from porciya_bot.db import repo
 from porciya_bot.llm import LLMClient, ModelRouter
 from porciya_bot.pipeline import MealPipeline
-from porciya_bot.ratelimit import RateLimiter
+from porciya_bot.ratelimit import Quota
 
 from .conftest import ROOT
 from .fakes_anthropic import FakeClient, api_error, text_response
@@ -58,7 +58,7 @@ def test_addressing_rules() -> None:
 
 
 def test_private_chat_is_always_addressed(db, settings) -> None:
-    responder = ChatResponder(None, db, None, settings, RateLimiter(1), None, ME)  # type: ignore[arg-type]
+    responder = ChatResponder(None, db, None, settings, Quota(db, per_hour=1), None, ME)  # type: ignore[arg-type]
     private = Message(
         message_id=1,
         date=datetime(2026, 12, 3),
@@ -73,13 +73,13 @@ def test_private_chat_is_always_addressed(db, settings) -> None:
 def make_responder(fake_bot, db, settings, responses, limit=20):
     client = FakeClient(responses)
     analyzer = Analyzer(LLMClient(client, ModelRouter(settings)), Prompts.load(ROOT / "prompts"))  # type: ignore[arg-type]
-    pipeline = MealPipeline(fake_bot, db, analyzer, settings, RateLimiter(20))  # type: ignore[arg-type]
+    pipeline = MealPipeline(fake_bot, db, analyzer, settings, Quota(db, per_hour=20))  # type: ignore[arg-type]
     responder = ChatResponder(
         fake_bot,  # type: ignore[arg-type]
         db,
         analyzer,
         settings,
-        RateLimiter(limit),
+        Quota(db, per_hour=limit),
         pipeline,
         ME,
     )

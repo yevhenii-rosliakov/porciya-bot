@@ -43,6 +43,9 @@ and today's running total (`/today`).
         `/today`.
       - **reply** — not food, or a menu alone (the reply suggests the best pick): a short
         reply. Nothing is saved.
+   A meal can also be described in words with `/eat two eggs, buttered toast`: it goes
+   straight to **review** with no images, and the description is the only input
+   (stored with `macros_source = text`).
 3. The bot replies with the review (a score out of 10, what's wrong with the plate, what to
    swap, the kcal), written by the model; the bot appends the protein/fat/carbs lines (or,
    for a workout, the burned kcal).
@@ -56,6 +59,22 @@ and today's running total (`/today`).
 
 ## Talking to the bot
 
+- **Targets.** With age, sex, height and weight the bot computes today's calorie target
+  itself: Mifflin-St Jeor BMR × an activity factor, −500 kcal to lose weight or +300 to
+  gain, plus the kcal burned in workouts logged today (on such a day the factor that leaves
+  training out is used, so training isn't counted twice). The two factors and the goal are
+  read by Claude (task `profile`) off `/activity` and `/about` whenever they change, and
+  for existing users once at startup. The same number goes to Claude with every review
+  and appears in `/today`, along with a protein target of 1.6 g/kg (counted on the weight
+  at BMI 27 for heavier people).
+- **Corrections.** A reply under the bot's review of *your own* meal goes to the `correct`
+  task. If it gives facts ("it was half", "no oil", "it's 450 kcal"), the stored meal is
+  recomputed (`macros_source = corrected`) and the reply shows the old and new kcal.
+  Anything else gets a normal chat answer. Replies under someone else's meal never change
+  it.
+- **Undo.** `/undo` as a reply to the bot's review (or to your own photo) deletes that meal
+  or workout. Plain `/undo` deletes your latest entry in this chat from the last
+  `UNDO_WINDOW_HOURS`.
 - **Profile.** Everyone can tell the bot their age (`/age`), sex (`/sex`), height
   (`/height`), daily activity (`/activity`), anything else about themselves (`/about`:
   goals, restrictions…) and weight (`/weight`). All of it goes to Claude with every review
@@ -95,14 +114,18 @@ recent jokes to the model so it doesn't repeat itself.
 
 | Command | What it does |
 |---|---|
-| `/today` | Today's kcal and macros, plus kcal burned in workouts and the net total |
-| `/weight 102` | Save your weight; prints the change since last time and since the start |
+| `/today` | Today's kcal and macros, kcal burned in workouts, the calorie target and what's left, protein vs its target |
+| `/week` | The last 7 days: kcal per day, averages vs the target, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
+| `/eat …` | Log a meal described in words, no photo |
+| `/undo` | Delete a meal or workout (reply to its review), or your latest entry |
+| `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
+| `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before |
 | `/age 32` | Your age |
 | `/sex ч` / `/sex ж` | Your sex, for the BMR formula (`/sex -` clears it) |
 | `/height 180` | Your height in cm (`/height -` clears it) |
 | `/activity …` | Your daily activity, free text (`/activity -` clears it) |
 | `/about …` | Anything about yourself: goals, restrictions (`/about -` clears it) |
-| `/profile` | What the bot knows about you |
+| `/profile` | What the bot knows about you, your targets and weight trend |
 | `/chatid` | Show the chat ID |
 | `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
 | `/help` | Help |
@@ -123,6 +146,8 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `MODEL_SUMMARY` | `claude-sonnet-5-5` | |
 | `MODEL_ACTIVITY` | `claude-sonnet-5-5` | |
 | `MODEL_REPLY` | `claude-haiku-5-5` | |
+| `MODEL_CORRECT` | `claude-sonnet-5-5` | replies under a meal's review |
+| `MODEL_PROFILE` | `claude-haiku-5-5` | activity factors and goal from `/activity`, `/about` |
 | `MAX_TOKENS` | `2000` | Output cap for review/summary/reply. Raise it if you see `stop_reason=max_tokens` in logs |
 | `ANTHROPIC_EFFORT` | `medium` | Effort for review/summary/reply, `low`…`max`; medium gives the model room to come up with jokes that land. Classify/extract always run at `low` |
 | `ANTHROPIC_FALLBACKS` | `true` | Server-side refusal fallback (`fallbacks: "default"`), sent only to models that support it (not Haiku) |
@@ -134,12 +159,17 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
 | `MEAL_WINDOW_SECONDS` / `DEBOUNCE_SECONDS` | `60` / `5` | |
 | `RESEND_WINDOW_MINUTES` | `120` | a meal resent with corrections within this time replaces the earlier one instead of counting twice; `0` turns it off |
-| `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour |
+| `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour (chat replies have their own budget of the same size). Kept in the DB, so a restart doesn't reset it |
+| `DAILY_ANALYSIS_CAP` | `500` | paid analyses (meals + chat replies) for the whole bot per local day, a guard against runaway spend; `0` turns it off |
+| `UNDO_WINDOW_HOURS` | `24` | how far back plain `/undo` looks |
 | `SUMMARY_CUTOFF_HOUR` | `4` | |
 | `LOG_LEVEL` | `INFO` | JSON logs to stdout |
 | `HEALTH_PORT` | `8080` | `/healthz` (process alive), `/readyz` (DB reachable, polling started, `getMe` ok) |
 
 The logs never include image data, secrets or full model output. Images are never saved.
+Claude reads JPEG, PNG, GIF and WebP. An image in another format (HEIC sent "as a file" from
+an iPhone, for example) or over 5 MB is skipped, and if nothing usable is left the bot asks
+for it to be sent as a regular photo, which Telegram converts to JPEG.
 
 `ANTHROPIC_MODEL` is gone: set the `MODEL_*` variables instead (an old `ANTHROPIC_MODEL` is
 ignored).
@@ -157,6 +187,8 @@ model from config. No other code names a model.
 | summary | `MODEL_SUMMARY` | Sonnet | roast a whole-day summary screenshot |
 | activity | `MODEL_ACTIVITY` | Sonnet | comment on a workout screenshot |
 | reply | `MODEL_REPLY` | Haiku | not-food replies, replies to the bot, @mentions |
+| correct | `MODEL_CORRECT` | Sonnet | a reply under your meal's review: correct the meal or just answer |
+| profile | `MODEL_PROFILE` | Haiku | activity factors and weight goal from `/activity` and `/about` |
 
 In Helm these are `config.models.*` and `config.extractMinConfidence`.
 
@@ -231,7 +263,10 @@ helm install porciya oci://ghcr.io/<owner>/charts/porciya-bot -n porciya \
 
 Backups are off by default. Enable them with `backup.enabled=true`. A CronJob runs
 `python -m porciya_bot.backup`, which uses SQLite's online backup API (the same one
-`sqlite3 .backup` uses) followed by `PRAGMA integrity_check`.
+`sqlite3 .backup` uses) followed by `PRAGMA integrity_check`. With
+`backup.verifyRestore=true` (the default) it also restores each new backup into a scratch
+copy and runs the migrations on it, so a backup that couldn't actually be restored fails the
+job instead of being found out on the day you need it.
 
 - `backup.target=pvc` (default) writes timestamped copies to a second PVC and keeps
   `backup.keep` of them.
@@ -244,7 +279,7 @@ Backups are off by default. Enable them with `backup.enabled=true`. A CronJob ru
 Manual backup with Docker:
 
 ```bash
-docker compose exec porciya-bot python -m porciya_bot.backup --dest-dir /data/backups --keep 7
+docker compose exec porciya-bot python -m porciya_bot.backup --dest-dir /data/backups --keep 7 --verify-restore
 ```
 
 To restore: stop the bot and copy a backup file over `/data/porciya.db`. Delete any
@@ -262,13 +297,15 @@ src/porciya_bot/
   analyzer.py      the tasks: classify, extract, review, summary, activity, reply; schemas
   pipeline.py      download → analyze → store → reply
   chat.py          answers replies to the bot and @mentions
-  profile.py       profile payload for Claude, BMR (Mifflin-St Jeor), weight-change maths
+  profile.py       profile payload for Claude, BMR, daily targets, weight change and trend
+  profile_factors.py  activity factors and goal read off /activity and /about
   changelog.py     posts "what's new" once per release
   handlers/        photos.py, commands.py, chat.py
   db/              models.py, repo.py, stats.py
-  health.py, access.py, ratelimit.py, formatting.py, backup.py, migrate.py
+  ratelimit.py     per-user hourly limits and the daily cap, kept in the DB
+  health.py, access.py, formatting.py, backup.py, migrate.py
 migrations/        Alembic
-locales/uk.yaml    all user-facing strings
+locales/           all user-facing strings: uk.yaml (default), en.yaml
 prompts/           persona.md (shared persona and limits) + one prompt per task
 changelog.yaml     release notes posted to the groups
 charts/porciya-bot Helm chart
@@ -276,9 +313,10 @@ charts/porciya-bot Helm chart
 
 ### Adding a language
 
-Add `locales/en.yaml` with the same keys as `uk.yaml`. Handlers only call `t(key, lang)`, and
-`users.language` already exists, so per-user or per-chat language switching only needs a
-command that sets it. The language name is also passed to the model prompt.
+Add `locales/<lang>.yaml` with the same keys as `uk.yaml` (a test checks `en.yaml` has every
+key). `/lang <lang>` then offers it, and the command menu is registered for Telegram
+clients in that language. The language name is passed to the model, so reviews follow the
+user's language; the prompts themselves stay in Ukrainian.
 
 ## License
 

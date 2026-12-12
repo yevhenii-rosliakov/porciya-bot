@@ -38,7 +38,7 @@ from .db.repo import Database
 from .i18n import t
 from .meal_buffer import BufferedMeal
 from .profile import profile_payload
-from .ratelimit import RateLimiter
+from .ratelimit import Quota, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -84,13 +84,13 @@ class MealPipeline:
         db: Database,
         analyzer: Analyzer,
         settings: Settings,
-        rate_limiter: RateLimiter,
+        quota: Quota,
     ) -> None:
         self.bot = bot
         self.db = db
         self.analyzer = analyzer
         self.settings = settings
-        self.rate_limiter = rate_limiter
+        self.quota = quota
         self._locks: dict[str, asyncio.Lock] = {}
         self._state: dict[str, _MealState] = {}
 
@@ -149,10 +149,18 @@ class MealPipeline:
             log.warning("telegram send failed", extra={"chat_id": chat_id, "err": str(e)})
             return None
 
-    async def _download(self, meal: BufferedMeal) -> list[ImageData]:
+    async def _download(self, meal: BufferedMeal) -> tuple[list[ImageData], str | None]:
+        """The usable images, and why the last skipped one was skipped (an i18n key)."""
         images: list[ImageData] = []
+        skipped: str | None = None
         for item in meal.items:
             if item.media_type not in SUPPORTED_MEDIA_TYPES:
+                # HEIC from iPhones sent "as a file", TIFF, SVG...: Claude can't read them.
+                log.info(
+                    "unsupported image type, skipped",
+                    extra={"chat_id": meal.chat_id, "media_type": item.media_type},
+                )
+                skipped = "errors.unsupported_image"
                 continue
             buf = await self.bot.download(item.file_id)
             if buf is None:
@@ -160,11 +168,26 @@ class MealPipeline:
             data = buf.read()
             if len(data) > MAX_IMAGE_BYTES:
                 log.info("image too large, skipped", extra={"chat_id": meal.chat_id})
+                skipped = "errors.image_too_large"
                 continue
             images.append(
                 ImageData(base64.standard_b64encode(data).decode("ascii"), item.media_type)
             )
-        return images
+        return images, skipped
+
+    async def user_language(self, user_id: int) -> str:
+        async with self.db.session() as session:
+            user = await repo.get_user(session, user_id)
+        return (user.language if user else None) or self.settings.default_language
+
+    async def limit_reply(self, verdict: Verdict, kind: str, lang: str) -> str | None:
+        """The message for a refused analysis, or None if it was allowed."""
+        if verdict is Verdict.OK:
+            return None
+        if verdict is Verdict.DAILY_CAP:
+            return t("errors.daily_cap", lang)
+        key = "errors.rate_limited" if kind == "meal" else "errors.chat_rate_limited"
+        return t(key, lang, limit=self.settings.rate_limit_per_hour)
 
     def summary_day(self, now_local: datetime):
         day = now_local.date()
@@ -183,30 +206,35 @@ class MealPipeline:
 
     async def _process_locked(self, meal: BufferedMeal) -> None:
         s = self.settings
-        lang = s.default_language
+        lang = await self.user_language(meal.user_id)
         chat_id = meal.chat_id
         prev = self._state.get(meal.token)
         reply_to = meal.first_message_id
 
-        if not self.rate_limiter.hit(meal.user_id):
-            await self.send_html(
-                chat_id,
-                t("errors.rate_limited", lang, limit=s.rate_limit_per_hour),
-                reply_to=reply_to,
-            )
+        refused = await self.limit_reply(
+            await self.quota.take(meal.user_id, chat_id, "meal"), "meal", lang
+        )
+        if refused:
+            await self.send_html(chat_id, refused, reply_to=reply_to)
             return
 
         with contextlib.suppress(TelegramAPIError):
             await self.bot.send_chat_action(chat_id, ChatAction.TYPING)
 
-        try:
-            images = await self._download(meal)
-        except TelegramAPIError:
-            log.warning("photo download failed", extra={"chat_id": chat_id})
-            await self.send_html(chat_id, t("errors.download", lang), reply_to=reply_to)
-            return
-        if not images:
-            await self.send_html(chat_id, t("errors.unsupported_image", lang), reply_to=reply_to)
+        images: list[ImageData] = []
+        if meal.items:
+            try:
+                images, skipped = await self._download(meal)
+            except TelegramAPIError:
+                log.warning("photo download failed", extra={"chat_id": chat_id})
+                await self.send_html(chat_id, t("errors.download", lang), reply_to=reply_to)
+                return
+            if not images:
+                await self.send_html(
+                    chat_id, t(skipped or "errors.unsupported_image", lang), reply_to=reply_to
+                )
+                return
+        elif not meal.caption:
             return
 
         now_utc = utcnow()
@@ -233,7 +261,9 @@ class MealPipeline:
                 exclude_activity_id=replaced_activity_id,
             )
             jokes = await repo.recent_jokes(session, user.id, s.joke_history_size)
-            profile = profile_payload(user, await repo.weights(session, user.id))
+            profile = profile_payload(
+                user, await repo.weights(session, user.id), burned_today=before.burned_kcal
+            )
             previous = (
                 await repo.latest_meal(
                     session,
@@ -341,7 +371,13 @@ class MealPipeline:
                 )
                 from_menu = outcome.had_menu and review.macros_from == "menu"
                 macros_source = (
-                    "screenshot" if from_screenshot else "menu" if from_menu else "estimate"
+                    "screenshot"
+                    if from_screenshot
+                    else "menu"
+                    if from_menu
+                    else "estimate"
+                    if images
+                    else "text"
                 )
                 if from_screenshot:
                     weight_g = outcome.macros.weight_g if outcome.macros else review.logged_weight_g
@@ -441,7 +477,12 @@ class MealPipeline:
         lang: str,
         previous_meal: dict[str, Any] | None = None,
     ) -> _Outcome:
-        """classify → (extract) → review / day summary / short reply."""
+        """classify → (extract) → review / day summary / short reply.
+
+        No images (a meal described in words): straight to the review."""
+        if not images:
+            ctx.previous_meal = previous_meal
+            return _Outcome("meal", await self.analyzer.review([], ctx))
         roles = await self.analyzer.classify(images)
         if roles is None:
             # Classification unusable: treat everything as the meal and let the reviewer,

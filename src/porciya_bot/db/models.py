@@ -44,6 +44,12 @@ class User(Base):
     sex: Mapped[str | None] = mapped_column(String(8), nullable=True)
     activity: Mapped[str | None] = mapped_column(String(500), nullable=True)
     about: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Read by Claude off ``activity``/``about`` whenever they change (see profile.targets):
+    # the activity factor counting only work and daily movement, the one that also counts
+    # regular training, and the weight goal ("lose" | "gain" | "maintain").
+    activity_factor_work: Mapped[float | None] = mapped_column(Float, nullable=True)
+    activity_factor_total: Mapped[float | None] = mapped_column(Float, nullable=True)
+    goal: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -69,6 +75,7 @@ class Meal(Base):
     protein_g: Mapped[int] = mapped_column(Integer, default=0)
     fat_g: Mapped[int] = mapped_column(Integer, default=0)
     carbs_g: Mapped[int] = mapped_column(Integer, default=0)
+    # "screenshot" | "menu" | "estimate" (photo) | "text" (described in words, /eat)
     macros_source: Mapped[str] = mapped_column(String(16), default="estimate")
     # Claude's own estimate from the photo, kept even when the numbers came from a
     # screenshot, to see how far logged numbers drift from what's on the plate.
@@ -140,3 +147,21 @@ class ChatAnnouncement(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     version: Mapped[str] = mapped_column(String(32))
     announced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class UsageEvent(Base):
+    """One paid analysis (a meal or a chat reply): backs the per-user hourly limit and the
+    daily cap, so neither resets when the bot restarts. Pruned after a couple of days."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        Index("ix_usage_user_kind_at", "user_id", "kind", "created_at"),
+        Index("ix_usage_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    # "meal" | "chat"
+    kind: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

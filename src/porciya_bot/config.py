@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # Comments on a workout screenshot (gym, cardio) in the persona.
     model_activity: str = "claude-sonnet-5-5"
     model_reply: str = "claude-haiku-5-5"
+    # A reply to a meal's review: decides whether it corrects the meal and recomputes it.
+    model_correct: str = "claude-sonnet-5-5"
+    # Reads activity factors and the weight goal off /activity and /about (rare, small).
+    model_profile: str = "claude-haiku-5-5"
     extract_min_confidence: float = Field(default=0.7, ge=0, le=1)
 
     # Output cap for review, summary and reply calls (classify/extract use a small fixed cap).
@@ -68,6 +72,10 @@ class Settings(BaseSettings):
     resend_window_minutes: int = Field(default=120, ge=0)
     max_images_per_meal: int = Field(default=4, ge=1, le=10)
     rate_limit_per_hour: int = Field(default=20, ge=1)
+    # Paid analyses (meals + chat replies) for the whole bot per local day; 0 = no cap.
+    daily_analysis_cap: int = Field(default=500, ge=0)
+    # /undo without a reply removes the user's last entry from at most this many hours ago.
+    undo_window_hours: int = Field(default=24, ge=1)
     joke_history_size: int = Field(default=10, ge=0)
     # A daily summary posted before this local hour counts for the previous day.
     summary_cutoff_hour: int = Field(default=4, ge=0, le=12)

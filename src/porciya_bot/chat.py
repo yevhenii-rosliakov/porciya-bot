@@ -13,15 +13,15 @@ from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
 
-from .analyzer import Analyzer, AnalyzerError, ChatContext
+from .analyzer import Analyzer, AnalyzerError, ChatContext, MealCorrection
 from .config import Settings
 from .db import repo, stats
-from .db.models import utcnow
+from .db.models import Meal, utcnow
 from .db.repo import Database
 from .i18n import t
 from .pipeline import MealPipeline
 from .profile import profile_payload
-from .ratelimit import RateLimiter
+from .ratelimit import Quota
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ class ChatResponder:
         db: Database,
         analyzer: Analyzer,
         settings: Settings,
-        rate_limiter: RateLimiter,
+        quota: Quota,
         pipeline: MealPipeline,
         me: BotIdentity,
     ) -> None:
@@ -85,7 +85,7 @@ class ChatResponder:
         self.db = db
         self.analyzer = analyzer
         self.settings = settings
-        self.rate_limiter = rate_limiter
+        self.quota = quota
         self.pipeline = pipeline
         self.me = me
 
@@ -97,18 +97,17 @@ class ChatResponder:
 
     async def respond(self, message: Message) -> None:
         s = self.settings
-        lang = s.default_language
         u = message.from_user
         if u is None or u.is_bot:
             return
         chat_id = message.chat.id
+        lang = await self.pipeline.user_language(u.id)
 
-        if not self.rate_limiter.hit(u.id):
-            await self.pipeline.send_html(
-                chat_id,
-                t("errors.chat_rate_limited", lang, limit=s.rate_limit_per_hour),
-                reply_to=message.message_id,
-            )
+        refused = await self.pipeline.limit_reply(
+            await self.quota.take(u.id, chat_id, "chat"), "chat", lang
+        )
+        if refused:
+            await self.pipeline.send_html(chat_id, refused, reply_to=message.message_id)
             return
 
         with contextlib.suppress(TelegramAPIError):
@@ -124,10 +123,18 @@ class ChatResponder:
                 quoted_author = target.from_user.first_name or ""
 
         now_local = utcnow().replace(tzinfo=UTC).astimezone(s.tz)
+        own_meal: Meal | None = None
         async with self.db.session() as session:
             user = await repo.get_user(session, u.id)
             totals = await stats.daily_totals(session, u.id, now_local.date(), s.tz)
-            profile = profile_payload(user, await repo.weights(session, u.id))
+            profile = profile_payload(
+                user, await repo.weights(session, u.id), burned_today=totals.burned_kcal
+            )
+            if bot_message and target is not None:
+                entry = await repo.entry_for_message(session, chat_id, target.message_id)
+                # Only the person who ate it can correct a meal.
+                if isinstance(entry, Meal) and entry.user_id == u.id:
+                    own_meal = entry
 
         ctx = ChatContext(
             language=t("language_name", lang),
@@ -146,6 +153,9 @@ class ChatResponder:
             },
             profile=profile,
         )
+        if own_meal is not None:
+            await self._answer_about_meal(message, ctx, own_meal, lang)
+            return
         try:
             reply = await self.analyzer.chat(ctx)
         except AnalyzerError as e:
@@ -158,3 +168,67 @@ class ChatResponder:
             chat_id, reply or t("errors.chat_unparsed", lang), reply_to=message.message_id
         )
         log.info("chat reply sent", extra={"chat_id": chat_id, "reply": bool(bot_message)})
+
+    async def _answer_about_meal(
+        self, message: Message, ctx: ChatContext, meal: Meal, lang: str
+    ) -> None:
+        """A reply under the person's own meal review: correct the meal if they give
+        facts ("half a portion", "450 kcal"), otherwise just answer."""
+        chat_id = message.chat.id
+        stored = {
+            "dish": meal.dish,
+            "kcal": meal.kcal,
+            "protein_g": meal.protein_g,
+            "fat_g": meal.fat_g,
+            "carbs_g": meal.carbs_g,
+            "macros_source": meal.macros_source,
+            "estimated_kcal_from_photo": meal.estimated_kcal,
+            "health_score": meal.health_score,
+        }
+        try:
+            answer = await self.analyzer.correct(ctx, stored)
+        except AnalyzerError as e:
+            log.error("correction failed", extra={"chat_id": chat_id, "err": str(e)})
+            await self.pipeline.send_html(
+                chat_id, t("errors.chat_api", lang), reply_to=message.message_id
+            )
+            return
+        if answer is None:
+            await self.pipeline.send_html(
+                chat_id, t("errors.chat_unparsed", lang), reply_to=message.message_id
+            )
+            return
+        text = answer.reply_text
+        if answer.is_correction:
+            await self._apply(meal.id, answer)
+            text += "\n\n" + t(
+                "corrected_line",
+                lang,
+                old=meal.kcal,
+                kcal=answer.kcal,
+                protein=answer.protein_g,
+                fat=answer.fat_g,
+                carbs=answer.carbs_g,
+            )
+        await self.pipeline.send_html(chat_id, text, reply_to=message.message_id)
+        log.info(
+            "meal reply answered",
+            extra={"chat_id": chat_id, "corrected": answer.is_correction},
+        )
+
+    async def _apply(self, meal_id: int, c: MealCorrection) -> None:
+        async with self.db.session() as session:
+            row = await session.get(Meal, meal_id)
+            if row is None:  # undone meanwhile
+                return
+            if c.dish.strip():
+                row.dish = c.dish.strip()[:256]
+            row.kcal, row.protein_g, row.fat_g, row.carbs_g = (
+                c.kcal,
+                c.protein_g,
+                c.fat_g,
+                c.carbs_g,
+            )
+            row.health_score = c.health_score
+            row.macros_source = "corrected"
+            await session.commit()

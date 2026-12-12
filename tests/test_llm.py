@@ -20,7 +20,10 @@ def test_router_defaults_and_overrides(tmp_path) -> None:
         Task.SUMMARY: "claude-sonnet-5-5",
         Task.ACTIVITY: "claude-sonnet-5-5",
         Task.REPLY: "claude-haiku-5-5",
+        Task.CORRECT: "claude-sonnet-5-5",
+        Task.PROFILE: "claude-haiku-5-5",
     }
+    assert router.route(Task.PROFILE).effort == "low"
     custom = ModelRouter(make_settings(tmp_path, model_reply="claude-sonnet-5-5"))
     assert custom.get_model(Task.REPLY) == "claude-sonnet-5-5"
     assert custom.route(Task.EXTRACT).effort == "low"

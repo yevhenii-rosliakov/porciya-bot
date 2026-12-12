@@ -35,6 +35,10 @@ class Task(StrEnum):
     SUMMARY = "summary"
     ACTIVITY = "activity"
     REPLY = "reply"
+    # A reply to a meal's review that may correct it ("it was half a portion").
+    CORRECT = "correct"
+    # Activity factors and weight goal read off the free-text /activity and /about.
+    PROFILE = "profile"
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,8 @@ class ModelRouter:
             Task.SUMMARY: settings.model_summary,
             Task.ACTIVITY: settings.model_activity,
             Task.REPLY: settings.model_reply,
+            Task.CORRECT: settings.model_correct,
+            Task.PROFILE: settings.model_profile,
         }
         self._max_tokens = settings.max_tokens
         self._effort = settings.anthropic_effort
@@ -68,7 +74,7 @@ class ModelRouter:
         return self._models[task]
 
     def route(self, task: Task) -> Route:
-        if task in (Task.CLASSIFY, Task.EXTRACT, Task.EXTRACT_FALLBACK):
+        if task in (Task.CLASSIFY, Task.EXTRACT, Task.EXTRACT_FALLBACK, Task.PROFILE):
             return Route(self.get_model(task), SMALL_MAX_TOKENS, "low")
         return Route(self.get_model(task), self._max_tokens, self._effort)
 

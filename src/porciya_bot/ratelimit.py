@@ -1,31 +1,82 @@
-"""In-memory per-user sliding-window rate limiter."""
+"""Usage limits kept in the database, so a restart or crash loop doesn't reset them.
+
+* per user and kind ("meal" or "chat"): at most ``per_hour`` in a sliding hour;
+* for the whole bot: at most ``daily_cap`` paid analyses (meals and chat replies together)
+  per local day, a guard against runaway API spend (0 turns it off).
+"""
 
 from __future__ import annotations
 
-import time
-from collections import defaultdict, deque
-from collections.abc import Callable
+import logging
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import delete, func, select
+
+from .db.models import UsageEvent, utcnow
+from .db.repo import Database
+from .db.stats import day_bounds_utc
+
+log = logging.getLogger(__name__)
+
+# Events older than this are deleted (they no longer count toward any limit).
+KEEP_EVENTS = timedelta(days=2)
 
 
-class RateLimiter:
+class Verdict(StrEnum):
+    OK = "ok"
+    USER_LIMIT = "user_limit"
+    DAILY_CAP = "daily_cap"
+
+
+class Quota:
     def __init__(
         self,
-        limit: int,
-        window_seconds: float = 3600.0,
-        clock: Callable[[], float] = time.monotonic,
+        db: Database,
+        *,
+        per_hour: int,
+        daily_cap: int = 0,
+        tz: ZoneInfo | None = None,
+        clock=utcnow,
     ) -> None:
-        self.limit = limit
-        self.window = window_seconds
+        self.db = db
+        self.per_hour = per_hour
+        self.daily_cap = daily_cap
+        self.tz = tz or ZoneInfo("UTC")
         self._clock = clock
-        self._hits: dict[int, deque[float]] = defaultdict(deque)
+        self._pruned_on: datetime | None = None
 
-    def hit(self, key: int) -> bool:
-        """Record an attempt. Returns False (and records nothing) if over the limit."""
+    async def take(self, user_id: int, chat_id: int, kind: str) -> Verdict:
+        """Record one use of ``kind`` by the user, unless a limit is reached (then nothing
+        is recorded)."""
         now = self._clock()
-        q = self._hits[key]
-        while q and now - q[0] >= self.window:
-            q.popleft()
-        if len(q) >= self.limit:
-            return False
-        q.append(now)
-        return True
+        async with self.db.session() as session:
+            used = await session.scalar(
+                select(func.count()).where(
+                    UsageEvent.user_id == user_id,
+                    UsageEvent.kind == kind,
+                    UsageEvent.created_at > now - timedelta(hours=1),
+                )
+            )
+            if (used or 0) >= self.per_hour:
+                return Verdict.USER_LIMIT
+            if self.daily_cap:
+                today = now.replace(tzinfo=UTC).astimezone(self.tz).date()
+                start, end = day_bounds_utc(today, self.tz)
+                total = await session.scalar(
+                    select(func.count()).where(
+                        UsageEvent.created_at >= start, UsageEvent.created_at < end
+                    )
+                )
+                if (total or 0) >= self.daily_cap:
+                    log.warning("daily analysis cap reached", extra={"cap": self.daily_cap})
+                    return Verdict.DAILY_CAP
+            session.add(UsageEvent(user_id=user_id, chat_id=chat_id, kind=kind, created_at=now))
+            if self._pruned_on is None or now - self._pruned_on > timedelta(hours=6):
+                await session.execute(
+                    delete(UsageEvent).where(UsageEvent.created_at < now - KEEP_EVENTS)
+                )
+                self._pruned_on = now
+            await session.commit()
+        return Verdict.OK

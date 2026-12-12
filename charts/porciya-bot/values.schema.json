@@ -38,7 +38,7 @@
         "models": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["classify", "extract", "extractFallback", "review", "summary", "activity", "reply"],
+          "required": ["classify", "extract", "extractFallback", "review", "summary", "activity", "reply", "correct", "profile"],
           "properties": {
             "classify": { "type": "string", "minLength": 1 },
             "extract": { "type": "string", "minLength": 1 },
@@ -46,7 +46,9 @@
             "review": { "type": "string", "minLength": 1 },
             "summary": { "type": "string", "minLength": 1 },
             "activity": { "type": "string", "minLength": 1 },
-            "reply": { "type": "string", "minLength": 1 }
+            "reply": { "type": "string", "minLength": 1 },
+            "correct": { "type": "string", "minLength": 1 },
+            "profile": { "type": "string", "minLength": 1 }
           }
         },
         "extractMinConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -62,6 +64,8 @@
         "debounceSeconds": { "type": "number", "exclusiveMinimum": 0 },
         "resendWindowMinutes": { "type": "integer", "minimum": 0 },
         "rateLimitPerHour": { "type": "integer", "minimum": 1 },
+        "dailyAnalysisCap": { "type": "integer", "minimum": 0 },
+        "undoWindowHours": { "type": "integer", "minimum": 1 },
         "summaryCutoffHour": { "type": "integer", "minimum": 0, "maximum": 12 },
         "logLevel": { "type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] }
       }
@@ -138,6 +142,7 @@
         "keep": { "type": "integer", "minimum": 0 },
         "target": { "type": "string", "enum": ["pvc", "s3"] },
         "colocateWithBot": { "type": "boolean" },
+        "verifyRestore": { "type": "boolean" },
         "successfulJobsHistoryLimit": { "type": "integer", "minimum": 0 },
         "failedJobsHistoryLimit": { "type": "integer", "minimum": 0 },
         "resources": { "$ref": "#/definitions/resources" },

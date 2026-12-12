@@ -1,0 +1,165 @@
+# English locale. Same keys as uk.yaml; a missing key falls back to the default language.
+# Values may be strings or lists (a random variant is picked).
+# Placeholders use Python str.format syntax: {name}.
+
+language_name: "English"
+
+help:
+  text: |
+    🍽 <b>Porciya</b> rates your plate (protein/fat/carb balance, what's on it, portion size) and roasts you hard.
+
+    <b>How to use it:</b>
+    • Send a photo of the meal + a macro screenshot from your calorie app (FatSecret, D4F etc.; as an album or separate messages within a minute). The screenshot's numbers win.
+    • Just a screenshot counts too. Just a photo, I'll eyeball it.
+    • Send a workout screenshot (gym, cardio) and I'll count the calories burned.
+    • At a restaurant, send the dish + a photo of the menu with it, and I'll use its ingredients and weight.
+    • Send a screenshot of the whole day's totals and it replaces the sum of the meals for that day.
+    • No photo: <code>/eat two eggs, buttered toast, latte</code> and I'll estimate it from the description.
+    • Got the portion wrong? Reply to my review: "it was half", "it's 450 kcal" and I'll recount.
+    • Logged the wrong thing? /undo as a reply to my review (or just /undo for your last entry).
+    • Reply to my messages or mention me with @ and I'll answer.
+
+    <b>About you</b> (I use it when I rate your plate):
+    /age 32 — age
+    /height 180 — height in cm
+    /sex m or /sex f — sex (to compute your calorie needs)
+    /activity desk job, gym 3×/week — your daily activity
+    /about want to lose 10 kg — goals, restrictions, anything
+    /weight 102 — log your weight (I'll show what you lost or gained)
+    /profile — what I know about you
+    To clear a field: <code>/about -</code>, <code>/height -</code> etc.
+
+    <b>Commands:</b>
+    /today — what you ate today and what's left
+    /week — your week
+    /lang uk or /lang en — language
+    /chatid — this chat's ID
+    /forgetme — delete all my data
+    /help — this help
+
+chatid: "🆔 This chat's ID: <code>{chat_id}</code>"
+
+today:
+  nothing: "📭 Nothing logged today. Fasting or hiding? 👀"
+  header: "📊 <b>Today, {name}</b>"
+  line: "🔥 {kcal} kcal · P {protein} · F {fat} · C {carbs}"
+  meals: "🍽 Meals: {count}"
+  burned: "🔥 Burned: {kcal} kcal · net {net} kcal"
+  source_summary: "📝 From the day-summary screenshot"
+  target_left: "🎯 Target ≈ {target} kcal · <b>{left}</b> left"
+  target_over: "🎯 Target ≈ {target} kcal · <b>{over}</b> over 🐷"
+  protein: "🥩 Protein: {protein} of {target} g"
+  no_target: "💡 Set /age, /sex, /height and /weight and I'll compute your calorie and protein targets."
+
+week:
+  nothing: "📭 Nothing logged this week. Either you're a saint or you hide your plates 👀"
+  header: "📅 <b>Week, {name}</b>"
+  weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  day: "{day} — {kcal} kcal · P {protein}"
+  day_empty: "{day} — —"
+  average: "📊 Average: <b>{kcal} kcal</b> · P {protein} · F {fat} · C {carbs} (days logged: {days})"
+  vs_target_over: "🎯 That's {diff} kcal over your target ({target})"
+  vs_target_under: "🎯 That's {diff} kcal under your target ({target})"
+  workouts: "🏋️ Workouts: {count} · {kcal} kcal burned"
+  photo_gap_more: "📸 The photos show <b>{pct}%</b> more food than your app says on average (meals: {meals}). Weigh it honestly 😏"
+  photo_gap_less: "📸 The photos show {pct}% less food than you logged (meals: {meals}). Playing it safe?"
+  photo_gap_ok: "📸 What you log matches the photos (meals: {meals}) 👌"
+
+eat:
+  usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>"
+
+undo:
+  meal: "🗑 Removed: {dish} ({kcal} kcal). As if you never ate it."
+  activity: "🗑 Removed the workout: {what} ({kcal} kcal burned)."
+  nothing: "🤷 Nothing to remove. /undo as a reply to my review removes that exact meal."
+  not_yours: "🙅 That's not your meal. Only the person who ate it can remove it."
+
+lang:
+  usage: "Pick a language: <code>/lang uk</code> or <code>/lang en</code> (available: {languages})"
+  saved: "🇬🇧 I'll talk to you in English."
+
+commands:
+  help: "Help"
+  today: "What I ate today"
+  week: "My week"
+  eat: "Log food without a photo: /eat …"
+  undo: "Remove my last entry"
+  weight: "Log weight: /weight 102"
+  profile: "What the bot knows about me"
+  age: "Age: /age 32"
+  height: "Height: /height 180"
+  sex: "Sex: /sex m or /sex f"
+  activity: "Daily activity"
+  about: "Tell about yourself"
+  lang: "Language: /lang uk or /lang en"
+  chatid: "Chat ID"
+  forgetme: "Delete my data"
+
+forgetme:
+  confirm: "⚠️ This deletes all your meals, summaries, weight, profile and the jokes about you. Confirm: <code>/forgetme yes</code>"
+  done: "🧹 Done, you're forgotten. As if you never ate."
+  nothing: "🤷 I don't remember you anyway."
+
+profile:
+  text: |
+    👤 <b>{name}</b>
+    🎂 Age: {age}
+    🚻 Sex: {sex}
+    📏 Height: {height}
+    🏃 Activity: {activity}
+    ⚖️ Weight: {weight}
+    📝 About: {about}
+  empty_field: "<i>not set</i>"
+  weight: "{kg} kg"
+  height: "{cm} cm"
+  sex_male: "male"
+  sex_female: "female"
+  weight_since_start: "({delta} kg since the start)"
+  target: "🎯 Target: ≈ {kcal} kcal a day ({goal}; + what you burn in workouts)"
+  protein_target: "🥩 Protein: {protein} g a day"
+  goal_lose: "losing weight"
+  goal_gain: "gaining"
+  goal_maintain: "maintenance"
+  saved: "✍️ Saved. I'll remember."
+  cleared: "🧽 Cleared."
+  age_usage: "Send your age as a number: <code>/age 32</code>"
+  height_cm_usage: "Send your height in cm: <code>/height 180</code>\nClear: <code>/height -</code>"
+  sex_usage: "Send your sex: <code>/sex m</code> or <code>/sex f</code>. I need it to compute your calorie needs.\nClear: <code>/sex -</code>"
+  activity_usage: "Describe your daily activity: <code>/activity desk job, gym 3×/week</code>\nClear: <code>/activity -</code>"
+  about_usage: "Tell me about yourself (goals, restrictions, anything): <code>/about want to lose 10 kg, no pork</code>\nClear: <code>/about -</code>"
+
+weight:
+  usage: "Send your weight in kg: <code>/weight 102</code> or <code>/weight 101.5</code>"
+  first: "⚖️ Saved: <b>{kg} kg</b>. Now there's something to compare with."
+  current: "⚖️ <b>{kg} kg</b>"
+  vs_prev_lost: "📉 Since the last weigh-in ({prev} kg, {date}): <b>{delta} kg ({pct}%)</b>"
+  vs_prev_gained: "📈 Since the last weigh-in ({prev} kg, {date}): <b>{delta} kg ({pct}%)</b>"
+  vs_prev_same: "➖ Since the last weigh-in ({prev} kg, {date}): no change"
+  vs_first: "🏁 Since the start ({first} kg): <b>{delta} kg ({pct}%)</b>"
+  trend: "📊 Monthly average: {avg} kg"
+  trend_change: "📊 Monthly average: <b>{avg} kg</b> (a month ago {prev} kg, {delta} kg)"
+
+# Appended by the bot to every plate and day review.
+activity_line: "🔥 Burned: <b>{kcal} kcal</b>"
+weight_line: "Portion weight: <b>{grams} g</b>"
+macros_line: "Protein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
+# Appended when a reply corrects a stored meal.
+corrected_line: "✏️ Was {old} → now <b>{kcal} kcal</b>\nProtein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
+
+whatsnew:
+  header: "🆕 <b>What's new (version {version})</b>"
+
+errors:
+  api:
+    - "😵 I overheated and can't rate this meal. Try again a bit later."
+    - "🔌 My brain is temporarily offline. The meal wasn't counted, send it again later."
+  unparsed: "🤔 Couldn't make sense of the photo. Try sending it again."
+  unreadable_screenshot: "🔍 Can't read the numbers on the screenshot. Send a clearer one where the kcal are visible."
+  rate_limited: "⏳ Whoa, that's the hourly meal limit ({limit})! Give me (and your stomach) a break."
+  unsupported_image: "🖼 I can't read this image format (HEIC etc.). Send it as a regular photo, not as a file, and Telegram will convert it."
+  image_too_large: "🐘 The image is too big (over 5 MB). Send it as a regular photo, not as a file."
+  daily_cap: "🧯 I've used up today's review limit for the whole chat. We'll carry on tomorrow; count it yourself for now."
+  download: "📥 Couldn't download the photo. Try again."
+  chat_api: "🔌 My brain is temporarily offline. Write again a bit later."
+  chat_unparsed: "🤐 No comment."
+  chat_rate_limited: "⏳ That's the hourly chat limit ({limit}). I've talked enough, break time."

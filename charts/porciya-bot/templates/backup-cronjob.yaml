@@ -64,6 +64,9 @@ spec:
                 - --source=/data/porciya.db
                 - --dest-dir=/backup
                 - --keep={{ if $s3 }}1{{ else }}{{ .Values.backup.keep }}{{ end }}
+                {{- if .Values.backup.verifyRestore }}
+                - --verify-restore
+                {{- end }}
               securityContext:
                 {{- toYaml .Values.securityContext | nindent 16 }}
               resources:

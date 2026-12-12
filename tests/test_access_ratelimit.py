@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 from porciya_bot.access import _command, is_chat_allowed
-from porciya_bot.ratelimit import RateLimiter
+from porciya_bot.ratelimit import Quota, Verdict
 
 from .conftest import make_settings
 
@@ -29,12 +32,35 @@ def test_command_parsing() -> None:
     assert _command(None) is None
 
 
-def test_rate_limiter_sliding_window() -> None:
-    now = [0.0]
-    rl = RateLimiter(3, 3600, clock=lambda: now[0])
-    assert [rl.hit(1) for _ in range(4)] == [True, True, True, False]
-    assert rl.hit(2) is True  # per user
-    now[0] = 3599
-    assert rl.hit(1) is False
-    now[0] = 3600
-    assert rl.hit(1) is True
+async def test_quota_sliding_hour_per_user_and_kind(db) -> None:
+    now = [datetime(2026, 12, 12, 10, 0)]
+    q = Quota(db, per_hour=3, clock=lambda: now[0])
+    assert [await q.take(1, -100, "meal") for _ in range(4)] == [Verdict.OK] * 3 + [
+        Verdict.USER_LIMIT
+    ]
+    assert await q.take(2, -100, "meal") is Verdict.OK  # per user
+    assert await q.take(1, -100, "chat") is Verdict.OK  # per kind
+    now[0] += timedelta(minutes=59)
+    assert await q.take(1, -100, "meal") is Verdict.USER_LIMIT
+    now[0] += timedelta(minutes=2)
+    assert await q.take(1, -100, "meal") is Verdict.OK
+
+
+async def test_quota_survives_a_restart(db) -> None:
+    now = datetime(2026, 12, 12, 10, 0)
+    assert await Quota(db, per_hour=1, clock=lambda: now).take(1, -100, "meal") is Verdict.OK
+    # A new Quota (the bot restarted) still sees the earlier use.
+    assert await Quota(db, per_hour=1, clock=lambda: now).take(1, -100, "meal") is (
+        Verdict.USER_LIMIT
+    )
+
+
+async def test_quota_daily_cap_counts_everyone_and_resets_next_day(db) -> None:
+    tz = ZoneInfo("Europe/Warsaw")
+    now = [datetime(2026, 12, 12, 10, 0)]
+    q = Quota(db, per_hour=10, daily_cap=2, tz=tz, clock=lambda: now[0])
+    assert await q.take(1, -100, "meal") is Verdict.OK
+    assert await q.take(2, -100, "chat") is Verdict.OK
+    assert await q.take(3, -100, "meal") is Verdict.DAILY_CAP
+    now[0] = datetime(2026, 12, 12, 23, 30)  # 00:30 next day in Warsaw
+    assert await q.take(3, -100, "meal") is Verdict.OK
