@@ -57,6 +57,21 @@ jobs:
           --set backup.enabled=true --set backup.target=s3
           --set backup.s3.bucket=b --set backup.s3.existingSecret=s3 > /dev/null
 
+  trivy-fs:
+    name: Trivy repo scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Trivy (deps, Dockerfile, secrets)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
   docker:
     name: Docker build
     runs-on: ubuntu-latest
@@ -77,3 +92,10 @@ jobs:
           docker run --rm --entrypoint python porciya-bot:ci -c \
             "import porciya_bot.main; from porciya_bot import i18n; i18n.load_locales(__import__('pathlib').Path('/app/locales'))"
           docker run --rm --entrypoint python porciya-bot:ci -m porciya_bot.backup --help
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: porciya-bot:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
