@@ -12,7 +12,7 @@ from porciya_bot.db.models import Activity, DailySummary, Joke, Meal, utcnow
 from porciya_bot.llm import LLMClient, ModelRouter
 from porciya_bot.meal_buffer import BufferedMeal, PhotoItem
 from porciya_bot.pipeline import MealPipeline, strip_html
-from porciya_bot.ratelimit import RateLimiter
+from porciya_bot.ratelimit import Quota
 
 from .conftest import ROOT
 from .fakes_anthropic import (
@@ -35,7 +35,7 @@ def make_pipeline(fake_bot, db, settings, responses, limit: int = 20):
     client = FakeClient(responses)
     llm = LLMClient(client, ModelRouter(settings))  # type: ignore[arg-type]
     analyzer = Analyzer(llm, Prompts.load(ROOT / "prompts"))
-    return MealPipeline(fake_bot, db, analyzer, settings, RateLimiter(limit)), client  # type: ignore[arg-type]
+    return MealPipeline(fake_bot, db, analyzer, settings, Quota(db, per_hour=limit)), client  # type: ignore[arg-type]
 
 
 def meal(*mids: int, token: str = "t1", revision: int = 1, media_type="image/jpeg") -> BufferedMeal:

@@ -43,6 +43,31 @@ class BufferedMeal:
     first_at: float
     token: str = field(default_factory=lambda: uuid.uuid4().hex)
     revision: int = 1
+    # A meal described in words (/eat): no images, the description is in ``text``.
+    text: str = ""
+    text_message_id: int | None = None
+
+    @classmethod
+    def from_text(
+        cls,
+        *,
+        chat_id: int,
+        user_id: int,
+        first_name: str,
+        username: str | None,
+        text: str,
+        message_id: int,
+    ) -> BufferedMeal:
+        return cls(
+            chat_id=chat_id,
+            user_id=user_id,
+            first_name=first_name,
+            username=username,
+            items=[],
+            first_at=time.monotonic(),
+            text=text,
+            text_message_id=message_id,
+        )
 
     @property
     def key(self) -> tuple[int, int]:
@@ -50,15 +75,21 @@ class BufferedMeal:
 
     @property
     def first_message_id(self) -> int:
-        return self.items[0].message_id
+        if self.items:
+            return self.items[0].message_id
+        assert self.text_message_id is not None
+        return self.text_message_id
 
     @property
     def message_ids(self) -> list[int]:
-        return [i.message_id for i in self.items]
+        ids = [i.message_id for i in self.items]
+        if self.text_message_id is not None:
+            ids.append(self.text_message_id)
+        return ids
 
     @property
     def caption(self) -> str:
-        seen: list[str] = []
+        seen: list[str] = [self.text.strip()] if self.text.strip() else []
         for i in self.items:
             c = (i.caption or "").strip()
             if c and c not in seen:

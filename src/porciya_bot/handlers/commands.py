@@ -3,35 +3,54 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC
+from datetime import UTC, timedelta
 from typing import Any
 
 from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+from .. import i18n
+from ..analyzer import Analyzer
 from ..config import Settings
 from ..db import repo, stats
-from ..db.models import User, utcnow
+from ..db.models import Activity, Meal, User, utcnow
 from ..db.repo import Database
-from ..formatting import format_profile, format_today, format_weight
+from ..formatting import (
+    esc,
+    format_profile,
+    format_today,
+    format_week,
+    format_weight,
+)
 from ..i18n import t
+from ..meal_buffer import BufferedMeal
+from ..pipeline import MealPipeline
 from ..profile import (
     clean_text,
     parse_age,
     parse_height,
     parse_sex,
     parse_weight,
+    targets,
     weight_change,
+    weight_trend,
 )
+from ..profile_factors import refresh_factors
+
+MAX_MEAL_TEXT = 1000
 
 
-def build_router(settings: Settings, db: Database) -> Router:
+def build_router(
+    settings: Settings, db: Database, pipeline: MealPipeline, analyzer: Analyzer
+) -> Router:
     router = Router(name="commands")
-    lang = settings.default_language
 
     def today():
         return utcnow().replace(tzinfo=UTC).astimezone(settings.tz).date()
+
+    def lang_of(user: User | None) -> str:
+        return (user.language if user else None) or settings.default_language
 
     async def ensure_user(session, message: Message) -> User:
         u = message.from_user
@@ -49,13 +68,18 @@ def build_router(settings: Settings, db: Database) -> Router:
             username=u.username,
         )
 
+    async def lang_for(message: Message) -> str:
+        if message.from_user is None:
+            return settings.default_language
+        return await pipeline.user_language(message.from_user.id)
+
     @router.message(Command("start", "help"))
     async def cmd_help(message: Message) -> None:
-        await message.answer(t("help.text", lang))
+        await message.answer(t("help.text", await lang_for(message)))
 
     @router.message(Command("chatid"))
     async def cmd_chatid(message: Message) -> None:
-        await message.answer(t("chatid", lang, chat_id=message.chat.id))
+        await message.answer(t("chatid", await lang_for(message), chat_id=message.chat.id))
 
     @router.message(Command("today"))
     async def cmd_today(message: Message) -> None:
@@ -64,13 +88,31 @@ def build_router(settings: Settings, db: Database) -> Router:
         async with db.session() as session:
             user = await ensure_user(session, message)
             totals = await stats.daily_totals(session, user.id, today(), settings.tz)
+            entries = await repo.weights(session, user.id)
             await session.commit()
-        await message.reply(format_today(user.first_name, totals, lang))
+        target = targets(user, entries[-1].kg if entries else None, totals.burned_kcal)
+        await message.reply(format_today(user.first_name, totals, lang_of(user), target))
+
+    @router.message(Command("week"))
+    async def cmd_week(message: Message) -> None:
+        if message.from_user is None:
+            return
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            week = await stats.week_stats(session, user.id, today(), settings.tz)
+            entries = await repo.weights(session, user.id)
+            await session.commit()
+        # The target without workouts: the week's burned kcal are shown on their own line.
+        target = targets(user, entries[-1].kg if entries else None)
+        await message.reply(
+            format_week(user.first_name, week, lang_of(user), target, weight_trend(entries))
+        )
 
     @router.message(Command("forgetme"))
     async def cmd_forgetme(message: Message, command: CommandObject) -> None:
         if message.from_user is None:
             return
+        lang = await lang_for(message)
         if (command.args or "").strip().lower() not in ("yes", "так"):
             await message.reply(t("forgetme.confirm", lang))
             return
@@ -78,6 +120,58 @@ def build_router(settings: Settings, db: Database) -> Router:
             deleted = await repo.forget_user(session, message.from_user.id)
             await session.commit()
         await message.reply(t("forgetme.done" if deleted else "forgetme.nothing", lang))
+
+    # --- logging food without a photo, undoing an entry ---------------------------------
+
+    @router.message(Command("eat"))
+    async def cmd_eat(message: Message, command: CommandObject) -> None:
+        u = message.from_user
+        if u is None:
+            return
+        text = (command.args or "").strip()
+        if not text:
+            await message.reply(t("eat.usage", await lang_for(message)))
+            return
+        await pipeline.process(
+            BufferedMeal.from_text(
+                chat_id=message.chat.id,
+                user_id=u.id,
+                first_name=u.first_name or "",
+                username=u.username,
+                text=text[:MAX_MEAL_TEXT],
+                message_id=message.message_id,
+            )
+        )
+
+    @router.message(Command("undo"))
+    async def cmd_undo(message: Message) -> None:
+        u = message.from_user
+        if u is None:
+            return
+        chat_id = message.chat.id
+        lang = await lang_for(message)
+        target = message.reply_to_message
+        async with db.session() as session:
+            if target is not None:
+                entry = await repo.entry_for_message(session, chat_id, target.message_id)
+                if entry is not None and entry.user_id != u.id:
+                    await message.reply(t("undo.not_yours", lang))
+                    return
+            else:
+                since = utcnow() - timedelta(hours=settings.undo_window_hours)
+                entry = await repo.latest_entry(session, u.id, chat_id, since)
+            if entry is None:
+                await message.reply(t("undo.nothing", lang))
+                return
+            if isinstance(entry, Meal):
+                text = t("undo.meal", lang, dish=esc(entry.dish), kcal=entry.kcal)
+                await repo.delete_meal(session, entry.id)
+            else:
+                assert isinstance(entry, Activity)
+                text = t("undo.activity", lang, what=esc(entry.description), kcal=entry.kcal_burned)
+                await repo.delete_activity(session, entry.id)
+            await session.commit()
+        await message.reply(text)
 
     # --- profile ---------------------------------------------------------------------------
 
@@ -89,13 +183,34 @@ def build_router(settings: Settings, db: Database) -> Router:
             user = await ensure_user(session, message)
             entries = await repo.weights(session, user.id)
             await session.commit()
-        await message.reply(format_profile(user, entries, lang))
+        target = targets(user, entries[-1].kg if entries else None)
+        await message.reply(
+            format_profile(user, entries, lang_of(user), target, weight_trend(entries))
+        )
+
+    @router.message(Command("lang"))
+    async def cmd_lang(message: Message, command: CommandObject) -> None:
+        if message.from_user is None:
+            return
+        code = (command.args or "").strip().lower()
+        available = i18n.available_languages()
+        if code not in available:
+            await message.reply(
+                t("lang.usage", await lang_for(message), languages=", ".join(available))
+            )
+            return
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            user.language = code
+            await session.commit()
+        await message.reply(t("lang.saved", code))
 
     @router.message(Command("age"))
     async def cmd_age(message: Message, command: CommandObject) -> None:
         if message.from_user is None:
             return
         age = parse_age(command.args)
+        lang = await lang_for(message)
         if age is None:
             await message.reply(t("profile.age_usage", lang))
             return
@@ -111,6 +226,7 @@ def build_router(settings: Settings, db: Database) -> Router:
         """A field with a fixed format; "-" clears it, anything unparseable shows usage."""
         if message.from_user is None:
             return
+        lang = await lang_for(message)
         raw = (command.args or "").strip()
         value = None if raw == "-" else parse(raw)
         if value is None and raw != "-":
@@ -131,8 +247,10 @@ def build_router(settings: Settings, db: Database) -> Router:
         await set_parsed_field(message, command, "sex", parse_sex)
 
     async def set_text_field(message: Message, command: CommandObject, field: str) -> None:
+        """Free text that also feeds the daily target (activity factors, weight goal)."""
         if message.from_user is None:
             return
+        lang = await lang_for(message)
         raw = (command.args or "").strip()
         if not raw:
             await message.reply(t(f"profile.{field}_usage", lang))
@@ -141,6 +259,7 @@ def build_router(settings: Settings, db: Database) -> Router:
         async with db.session() as session:
             user = await ensure_user(session, message)
             setattr(user, field, value)
+            await refresh_factors(user, analyzer)
             await session.commit()
         await message.reply(t("profile.cleared" if value is None else "profile.saved", lang))
 
@@ -157,6 +276,7 @@ def build_router(settings: Settings, db: Database) -> Router:
         if message.from_user is None:
             return
         kg = parse_weight(command.args)
+        lang = await lang_for(message)
         if kg is None:
             await message.reply(t("weight.usage", lang))
             return
@@ -172,6 +292,6 @@ def build_router(settings: Settings, db: Database) -> Router:
             if len(entries) >= 2
             else None
         )
-        await message.reply(format_weight(change, prev_date, lang))
+        await message.reply(format_weight(change, prev_date, lang, weight_trend(entries)))
 
     return router

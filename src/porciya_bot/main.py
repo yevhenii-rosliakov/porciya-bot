@@ -25,23 +25,33 @@ from .logging_setup import setup_logging
 from .meal_buffer import MealBuffer
 from .migrate import upgrade_to_head
 from .pipeline import MealPipeline
-from .ratelimit import RateLimiter
+from .profile_factors import backfill_factors
+from .ratelimit import Quota
 
 log = logging.getLogger("porciya_bot")
 
+# Command menu; descriptions come from each locale's ``commands`` section.
 BOT_COMMANDS = [
-    ("help", "Довідка"),
-    ("today", "Що з'їдено сьогодні"),
-    ("weight", "Записати вагу: /weight 102"),
-    ("profile", "Що бот про мене знає"),
-    ("age", "Вік: /age 32"),
-    ("height", "Зріст: /height 180"),
-    ("sex", "Стать: /sex ч або /sex ж"),
-    ("activity", "Активність за день"),
-    ("about", "Розповісти про себе"),
-    ("chatid", "ID чату"),
-    ("forgetme", "Видалити мої дані"),
+    "help",
+    "today",
+    "week",
+    "eat",
+    "undo",
+    "weight",
+    "profile",
+    "age",
+    "height",
+    "sex",
+    "activity",
+    "about",
+    "lang",
+    "chatid",
+    "forgetme",
 ]
+
+
+def command_menu(lang: str) -> list[BotCommand]:
+    return [BotCommand(command=c, description=i18n.t(f"commands.{c}", lang)) for c in BOT_COMMANDS]
 
 
 async def amain(settings: Settings) -> None:
@@ -90,7 +100,13 @@ async def amain(settings: Settings) -> None:
         },
     )
 
-    pipeline = MealPipeline(bot, db, analyzer, settings, RateLimiter(settings.rate_limit_per_hour))
+    quota = Quota(
+        db,
+        per_hour=settings.rate_limit_per_hour,
+        daily_cap=settings.daily_analysis_cap,
+        tz=settings.tz,
+    )
+    pipeline = MealPipeline(bot, db, analyzer, settings, quota)
     buffer = MealBuffer(
         pipeline.process,
         window=settings.meal_window_seconds,
@@ -104,7 +120,7 @@ async def amain(settings: Settings) -> None:
         db,
         analyzer,
         settings,
-        RateLimiter(settings.rate_limit_per_hour),
+        quota,
         pipeline,
         identity,
     )
@@ -112,18 +128,26 @@ async def amain(settings: Settings) -> None:
 
     dp = Dispatcher()
     dp.message.outer_middleware(AllowlistMiddleware(settings))
-    dp.include_router(commands.build_router(settings, db))
+    dp.include_router(commands.build_router(settings, db, pipeline, analyzer))
     dp.include_router(photos.build_router(buffer, identity))
     dp.include_router(chat.build_router(responder))
 
     @dp.startup()
     async def on_startup() -> None:
         try:
-            await bot.set_my_commands(
-                [BotCommand(command=c, description=d) for c, d in BOT_COMMANDS]
-            )
+            # The default menu, plus one per other locale for Telegram clients in that language.
+            await bot.set_my_commands(command_menu(settings.default_language))
+            for lang in i18n.available_languages():
+                if lang != settings.default_language:
+                    await bot.set_my_commands(command_menu(lang), language_code=lang)
         except Exception:
             log.warning("set_my_commands failed", exc_info=True)
+        try:
+            updated = await backfill_factors(db, analyzer)
+            if updated:
+                log.info("activity factors backfilled", extra={"users": updated})
+        except Exception:
+            log.warning("activity factor backfill failed", exc_info=True)
         try:
             await announce(
                 lambda chat_id, text: pipeline.send_html(chat_id, text),

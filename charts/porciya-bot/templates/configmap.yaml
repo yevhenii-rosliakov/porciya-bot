@@ -12,6 +12,8 @@ data:
   MODEL_SUMMARY: {{ .Values.config.models.summary | quote }}
   MODEL_ACTIVITY: {{ .Values.config.models.activity | quote }}
   MODEL_REPLY: {{ .Values.config.models.reply | quote }}
+  MODEL_CORRECT: {{ .Values.config.models.correct | quote }}
+  MODEL_PROFILE: {{ .Values.config.models.profile | quote }}
   EXTRACT_MIN_CONFIDENCE: {{ .Values.config.extractMinConfidence | quote }}
   MAX_TOKENS: {{ .Values.config.maxTokens | quote }}
   ANTHROPIC_EFFORT: {{ .Values.config.anthropicEffort | quote }}
@@ -31,6 +33,8 @@ data:
   DEBOUNCE_SECONDS: {{ .Values.config.debounceSeconds | quote }}
   RESEND_WINDOW_MINUTES: {{ .Values.config.resendWindowMinutes | quote }}
   RATE_LIMIT_PER_HOUR: {{ .Values.config.rateLimitPerHour | quote }}
+  DAILY_ANALYSIS_CAP: {{ .Values.config.dailyAnalysisCap | quote }}
+  UNDO_WINDOW_HOURS: {{ .Values.config.undoWindowHours | quote }}
   SUMMARY_CUTOFF_HOUR: {{ .Values.config.summaryCutoffHour | quote }}
   LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   HEALTH_PORT: {{ .Values.healthPort | quote }}

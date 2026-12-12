@@ -101,3 +101,58 @@ async def daily_totals(
     if summary is not None:
         totals.apply_summary(summary)
     return totals
+
+
+# --- week ----------------------------------------------------------------------------------
+
+
+@dataclass
+class WeekStats:
+    """The last ``len(days)`` local days, oldest first."""
+
+    days: list[tuple[date, DayTotals]]
+    # Meals logged from an app screenshot that also have Claude's photo estimate.
+    checked_meals: int = 0
+    checked_logged_kcal: int = 0
+    checked_estimated_kcal: int = 0
+
+    @property
+    def logged_days(self) -> list[DayTotals]:
+        return [d for _, d in self.days if d.source != "none"]
+
+    def avg(self, attr: str) -> int:
+        days = self.logged_days
+        return round(sum(getattr(d, attr) for d in days) / len(days)) if days else 0
+
+    @property
+    def burned_kcal(self) -> int:
+        return sum(d.burned_kcal for _, d in self.days)
+
+    @property
+    def workouts(self) -> int:
+        return sum(d.activities for _, d in self.days)
+
+    @property
+    def photo_gap_pct(self) -> int | None:
+        """How much more (or less, negative) the photos show than the app screenshots say."""
+        if self.checked_meals == 0 or self.checked_logged_kcal <= 0:
+            return None
+        gap = self.checked_estimated_kcal - self.checked_logged_kcal
+        return round(gap / self.checked_logged_kcal * 100)
+
+
+async def week_stats(
+    session: AsyncSession, user_id: int, today: date, tz: ZoneInfo, days: int = 7
+) -> WeekStats:
+    week = WeekStats(days=[])
+    for offset in range(days - 1, -1, -1):
+        day = today - timedelta(days=offset)
+        week.days.append((day, await daily_totals(session, user_id, day, tz)))
+    start_utc, _ = day_bounds_utc(today - timedelta(days=days - 1), tz)
+    _, end_utc = day_bounds_utc(today, tz)
+    for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
+        if m.macros_source == "screenshot" and m.estimated_kcal:
+            week.checked_meals += 1
+            week.checked_logged_kcal += m.kcal
+            week.checked_estimated_kcal += m.estimated_kcal
+    return week

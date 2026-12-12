@@ -15,6 +15,7 @@ from .models import (
     DailySummary,
     Joke,
     Meal,
+    UsageEvent,
     User,
     WeightEntry,
     utcnow,
@@ -88,7 +89,7 @@ async def forget_user(session: AsyncSession, user_id: int) -> bool:
     user = await session.get(User, user_id)
     if user is None:
         return False
-    for model in (Meal, Activity, DailySummary, Joke, WeightEntry):
+    for model in (Meal, Activity, DailySummary, Joke, WeightEntry, UsageEvent):
         await session.execute(delete(model).where(model.user_id == user_id))
     await session.delete(user)
     await session.flush()
@@ -138,6 +139,62 @@ async def meals_between(
     if chat_id is not None:
         stmt = stmt.where(Meal.chat_id == chat_id)
     return list((await session.execute(stmt.order_by(Meal.eaten_at))).scalars())
+
+
+def _has_message(column, message_id: int):
+    """``column`` (comma-separated ids) contains ``message_id``."""
+    mid = str(message_id)
+    return (
+        (column == mid)
+        | column.startswith(mid + ",")
+        | column.endswith("," + mid)
+        | column.contains("," + mid + ",")
+    )
+
+
+async def entry_for_message(
+    session: AsyncSession, chat_id: int, message_id: int
+) -> Meal | Activity | None:
+    """The meal or workout a message belongs to: the bot's reply about it, or one of the
+    user's own photo/text messages."""
+    for model in (Meal, Activity):
+        row = await session.scalar(
+            select(model)
+            .where(
+                model.chat_id == chat_id,
+                (model.reply_message_id == message_id)
+                | _has_message(model.source_message_ids, message_id),
+            )
+            .limit(1)
+        )
+        if row is not None:
+            return row
+    return None
+
+
+async def latest_entry(
+    session: AsyncSession, user_id: int, chat_id: int, since_utc: datetime
+) -> Meal | Activity | None:
+    """The user's most recent meal or workout in this chat since ``since_utc``."""
+    meal = await session.scalar(
+        select(Meal)
+        .where(Meal.user_id == user_id, Meal.chat_id == chat_id, Meal.eaten_at >= since_utc)
+        .order_by(Meal.eaten_at.desc(), Meal.id.desc())
+        .limit(1)
+    )
+    workout = await session.scalar(
+        select(Activity)
+        .where(
+            Activity.user_id == user_id,
+            Activity.chat_id == chat_id,
+            Activity.done_at >= since_utc,
+        )
+        .order_by(Activity.done_at.desc(), Activity.id.desc())
+        .limit(1)
+    )
+    if meal is None or workout is None:
+        return meal or workout
+    return meal if meal.eaten_at >= workout.done_at else workout
 
 
 # --- activities ----------------------------------------------------------------------------

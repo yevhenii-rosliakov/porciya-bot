@@ -11,6 +11,7 @@ from sqlalchemy import create_engine
 
 from porciya_bot import i18n
 from porciya_bot.db.models import Base
+from porciya_bot.main import BOT_COMMANDS
 from porciya_bot.migrate import upgrade_to_head
 
 from .conftest import ROOT, make_settings
@@ -40,7 +41,9 @@ def test_all_used_i18n_keys_exist() -> None:
     placeholders = {
         "{field}": ("activity", "about", "height_cm", "sex"),
         "{user.sex}": ("male", "female"),
-        "{trend}": ("lost", "gained", "same"),
+        "{direction}": ("lost", "gained", "same"),
+        "{c}": tuple(BOT_COMMANDS),
+        "{target.goal}": ("lose", "gain", "maintain"),
     }
     expanded: set[str] = set()
     for key in keys:
@@ -52,6 +55,25 @@ def test_all_used_i18n_keys_exist() -> None:
             expanded.add(key)
     missing = sorted(k for k in expanded if i18n.raw(k, "uk") is None)
     assert not missing, missing
+
+
+def _leaf_keys(node: object, prefix: str = "") -> set[str]:
+    if isinstance(node, dict):
+        out: set[str] = set()
+        for k, v in node.items():
+            out |= _leaf_keys(v, f"{prefix}{k}.")
+        return out
+    return {prefix.rstrip(".")}
+
+
+def test_english_locale_has_every_key() -> None:
+    import yaml
+
+    uk = yaml.safe_load((ROOT / "locales" / "uk.yaml").read_text(encoding="utf-8"))
+    en = yaml.safe_load((ROOT / "locales" / "en.yaml").read_text(encoding="utf-8"))
+    assert _leaf_keys(uk) - _leaf_keys(en) == set()
+    assert _leaf_keys(en) - _leaf_keys(uk) == set()
+    assert i18n.t("today.target_left", "en", target=2000, left=500).endswith("500</b> left")
 
 
 def test_migrations_match_models(tmp_path: Path) -> None:

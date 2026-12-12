@@ -6,18 +6,21 @@ import html
 from datetime import date
 
 from .db.models import User, WeightEntry
-from .db.stats import DayTotals
-from .i18n import t
-from .profile import WeightChange
+from .db.stats import DayTotals, WeekStats
+from .i18n import raw, t
+from .profile import Targets, WeightChange, WeightTrend
 
 
 def esc(text: str) -> str:
     return html.escape(text or "", quote=False)
 
 
-def format_today(name: str, totals: DayTotals, lang: str) -> str:
+def format_today(name: str, totals: DayTotals, lang: str, target: Targets | None = None) -> str:
     if totals.source == "none" and not totals.burned_kcal:
-        return t("today.nothing", lang)
+        lines = [t("today.nothing", lang)]
+        if target is not None:
+            lines.append(t("today.target_left", lang, target=target.kcal, left=target.kcal))
+        return "\n".join(lines)
     lines = [
         t("today.header", lang, name=esc(name)),
         t(
@@ -34,8 +37,83 @@ def format_today(name: str, totals: DayTotals, lang: str) -> str:
         lines.append(
             t("today.burned", lang, kcal=totals.burned_kcal, net=totals.kcal - totals.burned_kcal)
         )
+    if target is not None:
+        left = target.kcal - totals.kcal
+        if left >= 0:
+            lines.append(t("today.target_left", lang, target=target.kcal, left=left))
+        else:
+            lines.append(t("today.target_over", lang, target=target.kcal, over=-left))
+        if target.protein_g:
+            lines.append(
+                t("today.protein", lang, protein=totals.protein_g, target=target.protein_g)
+            )
+    else:
+        lines.append(t("today.no_target", lang))
     if totals.source == "summary":
         lines.append(t("today.source_summary", lang))
+    return "\n".join(lines)
+
+
+def format_trend(trend: WeightTrend | None, lang: str) -> str | None:
+    if trend is None:
+        return None
+    if trend.delta is None:
+        return t("weight.trend", lang, avg=fmt_kg(trend.avg_kg))
+    return t(
+        "weight.trend_change",
+        lang,
+        avg=fmt_kg(trend.avg_kg),
+        prev=fmt_kg(trend.prev_avg_kg or 0),
+        delta=fmt_signed(trend.delta),
+    )
+
+
+def format_week(
+    name: str,
+    week: WeekStats,
+    lang: str,
+    target: Targets | None = None,
+    trend: WeightTrend | None = None,
+) -> str:
+    logged = week.logged_days
+    if not logged and not week.workouts:
+        return t("week.nothing", lang)
+    weekdays = raw("week.weekdays", lang) or ["1", "2", "3", "4", "5", "6", "7"]
+    lines = [t("week.header", lang, name=esc(name)), ""]
+    for day, totals in week.days:
+        label = f"{weekdays[day.weekday()]} {day.strftime('%d.%m')}"
+        if totals.source == "none":
+            lines.append(t("week.day_empty", lang, day=label))
+        else:
+            lines.append(t("week.day", lang, day=label, kcal=totals.kcal, protein=totals.protein_g))
+    lines.append("")
+    if logged:
+        lines.append(
+            t(
+                "week.average",
+                lang,
+                kcal=week.avg("kcal"),
+                protein=week.avg("protein_g"),
+                fat=week.avg("fat_g"),
+                carbs=week.avg("carbs_g"),
+                days=len(logged),
+            )
+        )
+        if target is not None:
+            diff = week.avg("kcal") - target.kcal
+            key = "week.vs_target_over" if diff > 0 else "week.vs_target_under"
+            lines.append(t(key, lang, target=target.kcal, diff=abs(diff)))
+    if week.workouts:
+        lines.append(t("week.workouts", lang, count=week.workouts, kcal=week.burned_kcal))
+    trend_line = format_trend(trend, lang)
+    if trend_line:
+        lines.append(trend_line)
+    gap = week.photo_gap_pct
+    if gap is not None and abs(gap) >= 10:
+        key = "week.photo_gap_more" if gap > 0 else "week.photo_gap_less"
+        lines.append(t(key, lang, pct=abs(gap), meals=week.checked_meals))
+    elif gap is not None:
+        lines.append(t("week.photo_gap_ok", lang, meals=week.checked_meals))
     return "\n".join(lines)
 
 
@@ -49,14 +127,19 @@ def fmt_signed(x: float) -> str:
     return f"{x:+.1f}".rstrip("0").rstrip(".").replace("-", "−")
 
 
-def format_weight(change: WeightChange, prev_date: date | None, lang: str) -> str:
+def format_weight(
+    change: WeightChange,
+    prev_date: date | None,
+    lang: str,
+    trend: WeightTrend | None = None,
+) -> str:
     if change.prev_kg is None or change.delta_prev is None or change.pct_prev is None:
         return t("weight.first", lang, kg=fmt_kg(change.kg))
-    trend = "lost" if change.delta_prev < 0 else "gained" if change.delta_prev > 0 else "same"
+    direction = "lost" if change.delta_prev < 0 else "gained" if change.delta_prev > 0 else "same"
     lines = [
         t("weight.current", lang, kg=fmt_kg(change.kg)),
         t(
-            f"weight.vs_prev_{trend}",
+            f"weight.vs_prev_{direction}",
             lang,
             prev=fmt_kg(change.prev_kg),
             date=prev_date.strftime("%d.%m") if prev_date else "?",
@@ -74,10 +157,19 @@ def format_weight(change: WeightChange, prev_date: date | None, lang: str) -> st
                 pct=fmt_signed(change.pct_first or 0),
             )
         )
+    trend_line = format_trend(trend, lang)
+    if trend_line:
+        lines.append(trend_line)
     return "\n".join(lines)
 
 
-def format_profile(user: User | None, entries: list[WeightEntry], lang: str) -> str:
+def format_profile(
+    user: User | None,
+    entries: list[WeightEntry],
+    lang: str,
+    target: Targets | None = None,
+    trend: WeightTrend | None = None,
+) -> str:
     empty = t("profile.empty_field", lang)
     weight = empty
     if entries:
@@ -85,7 +177,7 @@ def format_profile(user: User | None, entries: list[WeightEntry], lang: str) -> 
         if len(entries) > 1:
             delta = fmt_signed(entries[-1].kg - entries[0].kg)
             weight += " " + t("profile.weight_since_start", lang, delta=delta)
-    return t(
+    text = t(
         "profile.text",
         lang,
         name=esc(user.first_name if user else ""),
@@ -96,3 +188,18 @@ def format_profile(user: User | None, entries: list[WeightEntry], lang: str) -> 
         about=esc(user.about) if user and user.about else empty,
         weight=weight,
     )
+    extra = [line for line in (format_trend(trend, lang),) if line]
+    if target is not None:
+        extra.append(
+            t(
+                "profile.target",
+                lang,
+                kcal=target.kcal,
+                goal=t(f"profile.goal_{target.goal}", lang),
+            )
+        )
+        if target.protein_g:
+            extra.append(t("profile.protein_target", lang, protein=target.protein_g))
+    else:
+        extra.append(t("today.no_target", lang))
+    return text.rstrip("\n") + "\n" + "\n".join(extra)
