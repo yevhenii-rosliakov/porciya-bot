@@ -426,6 +426,53 @@ async def test_screenshot_without_photo_is_stored_and_reviewed(db, settings, fak
     assert any("No photo of the dish" in b.get("text", "") for b in review_content)
 
 
+async def test_kcal_only_screenshot_keeps_kcal_and_estimates_macros(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("meal_screenshot")),
+            text_response(
+                extract_json(kcal=838, protein_g=0, fat_g=0, carbs_g=0, macros_shown=False)
+            ),
+            text_response(
+                review_json(
+                    kcal=900,
+                    items=[],
+                    estimated_kcal=0,
+                    macros_from="screenshot",
+                    screenshot_matches_photo="no_photo",
+                )
+            ),
+        ],
+    )
+    await p.process(meal(32))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert models(client) == [HAIKU, HAIKU, SONNET]  # no Sonnet extraction retry
+    # kcal from the screenshot, macros from the reviewer's estimate.
+    assert (row.kcal, row.protein_g, row.fat_g, row.carbs_g) == (838, 35, 45, 70)
+    assert row.macros_source == "screenshot"
+    prompt = last_prompt(client)
+    assert '"logged_macros_from_screenshot": {\n  "kcal": 838\n }' in prompt
+
+
+async def test_day_screenshot_without_macros_is_not_stored(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("day_screenshot")),
+            text_response(extract_json(kcal=1900, macros_shown=False)),
+        ],
+    )
+    await p.process(meal(33))
+    assert await count(db, DailySummary) == 0
+    assert "Не можу нормально прочитати" in fake_bot.sent[0]["text"]
+
+
 def _b64(raw: bytes) -> str:
     return base64.standard_b64encode(raw).decode("ascii")
 

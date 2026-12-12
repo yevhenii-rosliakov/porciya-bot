@@ -323,16 +323,16 @@ class MealPipeline:
                 # The screenshot is for some other food: its numbers don't describe this
                 # plate, so the photo estimate is stored instead.
                 mismatch = review.screenshot_matches_photo == "mismatch"
-                numbers = (
-                    outcome.macros.as_dict()
-                    if outcome.macros and not mismatch
-                    else {
-                        "kcal": review.kcal,
-                        "protein_g": review.protein_g,
-                        "fat_g": review.fat_g,
-                        "carbs_g": review.carbs_g,
-                    }
-                )
+                numbers = {
+                    "kcal": review.kcal,
+                    "protein_g": review.protein_g,
+                    "fat_g": review.fat_g,
+                    "carbs_g": review.carbs_g,
+                }
+                if outcome.macros and not mismatch:
+                    # A kcal-only screenshot keeps its kcal; the reviewer estimates
+                    # protein/fat/carbs from the logged items.
+                    numbers |= outcome.macros.logged()
                 # The app screenshot is the source of truth: numbers read by extraction,
                 # else by the reviewer itself (macros_from). Otherwise it's a photo estimate.
                 from_screenshot = not mismatch and (
@@ -464,7 +464,7 @@ class MealPipeline:
             if not food and macros is None:
                 # A screenshot alone is reviewed only if its numbers could be read.
                 return _Outcome("unreadable", text=t("errors.unreadable_screenshot", lang))
-            ctx.logged_macros = macros.as_dict() if macros else None
+            ctx.logged_macros = macros.logged() if macros else None
             ctx.previous_meal = previous_meal
             result = await self.analyzer.review(
                 food, ctx, screenshots=meal_screens or None, menus=menus or None
@@ -475,7 +475,8 @@ class MealPipeline:
 
         if day_screens:
             macros = await self.analyzer.extract(day_screens, "day")
-            if macros is None:
+            # Day totals without macros would be stored as 0 g protein/fat/carbs.
+            if macros is None or not macros.macros_shown:
                 return _Outcome("unreadable", text=t("errors.unreadable_screenshot", lang))
             ctx.logged_macros = {**macros.as_dict(), "burned_kcal": macros.burned_kcal}
             ctx.summary_date = self.summary_day(now_local).isoformat()

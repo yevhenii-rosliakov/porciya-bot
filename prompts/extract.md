@@ -17,6 +17,12 @@ Yazio, Lifesum and similar). Return the energy and macros as integers: `kcal`,
 - kJ only → convert to kcal (÷ 4.184). Decimals → round.
 - Labels may be in any language (Б/Ж/В/У = protein/fat/carbs; Білки, Жири, Вуглеводи;
   Белки, Жиры, Углеводы; P/F/C).
-- `confidence` (0–1): how sure you are that the four food numbers are read correctly and
-  are the right scope. Below 0.7 if any number is cut off, blurry, ambiguous, guessed, or
-  if the screenshot doesn't show what the scope asks for.
+- `macros_shown`: true if the screenshot shows protein, fat and carbs for the scope. Many
+  apps' meal lists show only kcal (e.g. "Сніданок 838 ккал" with items like "300x 1 г
+  112 ккал") — then `macros_shown` = false and `protein_g`/`fat_g`/`carbs_g` = 0. Never
+  estimate macros yourself from the food names.
+- `confidence` (0–1): how sure you are that the numbers the screenshot shows are read
+  correctly and are the right scope — `kcal`, plus the three macros when `macros_shown`.
+  Missing macros alone are not a reason to lower it. Below 0.7 if a shown number is cut
+  off, blurry, ambiguous, guessed, or if the screenshot doesn't show what the scope asks
+  for (e.g. no kcal at all, or only a goal/remaining value).
