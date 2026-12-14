@@ -152,9 +152,8 @@ async def test_short_reply_and_chat_on_haiku(settings) -> None:
     ctx = MealContext(**{**CTX.__dict__, "situation": "shared_picture"})
     assert await analyzer.short_reply(IMAGES[:1], ctx) == "Це кіт."
     assert client.messages.calls[0]["model"] == HAIKU
-    assert (
-        '"situation": "shared_picture"' in client.messages.calls[0]["messages"][0]["content"][-1]["text"]
-    )
+    prompt = client.messages.calls[0]["messages"][0]["content"][-1]["text"]
+    assert '"situation": "shared_picture"' in prompt
     chat = ChatContext(language="українська", first_name="Оля", local_time="t", text="привіт")
     assert await analyzer.chat(chat) == "Ага"
     assert client.messages.calls[1]["model"] == HAIKU
