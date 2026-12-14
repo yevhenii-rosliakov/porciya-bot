@@ -145,7 +145,7 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `MODEL_REVIEW` | `claude-sonnet-5-5` | |
 | `MODEL_SUMMARY` | `claude-sonnet-5-5` | |
 | `MODEL_ACTIVITY` | `claude-sonnet-5-5` | |
-| `MODEL_REPLY` | `claude-haiku-5-5` | |
+| `MODEL_REPLY` | `claude-sonnet-5-5` | |
 | `MODEL_CORRECT` | `claude-sonnet-5-5` | replies under a meal's review |
 | `MODEL_PROFILE` | `claude-haiku-5-5` | activity factors and goal from `/activity`, `/about` |
 | `MAX_TOKENS` | `2000` | Output cap for review/summary/reply. Raise it if you see `stop_reason=max_tokens` in logs |
@@ -186,7 +186,7 @@ model from config. No other code names a model.
 | review | `MODEL_REVIEW` | Sonnet | rate the plate against the logged macros, roast |
 | summary | `MODEL_SUMMARY` | Sonnet | roast a whole-day summary screenshot |
 | activity | `MODEL_ACTIVITY` | Sonnet | comment on a workout screenshot |
-| reply | `MODEL_REPLY` | Haiku | not-food replies, replies to the bot, @mentions |
+| reply | `MODEL_REPLY` | Sonnet | not-food replies, replies to the bot, @mentions |
 | correct | `MODEL_CORRECT` | Sonnet | a reply under your meal's review: correct the meal or just answer |
 | profile | `MODEL_PROFILE` | Haiku | activity factors and weight goal from `/activity` and `/about` |
 

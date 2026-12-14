@@ -383,7 +383,7 @@ async def test_unreadable_day_screenshot_is_not_stored(db, settings, fake_bot) -
     assert "🔍" in fake_bot.sent[0]["text"]
 
 
-async def test_not_food_gets_short_haiku_reply(db, settings, fake_bot) -> None:
+async def test_not_food_gets_short_sonnet_reply(db, settings, fake_bot) -> None:
     p, client = make_pipeline(
         fake_bot,
         db,
@@ -392,7 +392,7 @@ async def test_not_food_gets_short_haiku_reply(db, settings, fake_bot) -> None:
     )
     await p.process(meal(30))
     assert await count(db, Meal) == 0 and await count(db, DailySummary) == 0
-    assert models(client) == [HAIKU, HAIKU]
+    assert models(client) == [HAIKU, SONNET]
     assert '"situation": "shared_picture"' in last_prompt(client)
     assert fake_bot.sent[0]["text"] == "Кіт не їжа 🐈"
 
@@ -528,7 +528,7 @@ async def test_menu_alone_gets_a_short_reply(db, settings, fake_bot) -> None:
     )
     await p.process(meal(38))
     assert await count(db, Meal) == 0
-    assert models(client) == [HAIKU, HAIKU]
+    assert models(client) == [HAIKU, SONNET]
     assert '"situation": "menu_only"' in last_prompt(client)
 
 

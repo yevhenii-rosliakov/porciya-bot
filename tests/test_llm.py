@@ -19,7 +19,7 @@ def test_router_defaults_and_overrides(tmp_path) -> None:
         Task.REVIEW: "claude-sonnet-5-5",
         Task.SUMMARY: "claude-sonnet-5-5",
         Task.ACTIVITY: "claude-sonnet-5-5",
-        Task.REPLY: "claude-haiku-5-5",
+        Task.REPLY: "claude-sonnet-5-5",
         Task.CORRECT: "claude-sonnet-5-5",
         Task.PROFILE: "claude-haiku-5-5",
     }
@@ -38,7 +38,7 @@ async def test_call_logs_task_model_tokens_latency(settings, caplog) -> None:
     rec = next(r for r in caplog.records if r.getMessage() == "claude call")
     assert (rec.task, rec.model, rec.input_tokens, rec.output_tokens) == (
         "reply",
-        "claude-haiku-5-5",
+        "claude-sonnet-5-5",
         10,
         10,
     )
