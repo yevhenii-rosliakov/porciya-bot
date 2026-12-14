@@ -469,7 +469,7 @@ class MealContext:
     profile: dict[str, Any] = field(default_factory=dict)
     # Numbers read off the macro screenshot (meal or whole day), if there was one.
     logged_macros: dict[str, int] | None = None
-    # For a short reply: "not_food" or "menu_only".
+    # For a short reply: "shared_picture" (meme, pet, selfie...) or "menu_only".
     situation: str = ""
     # The workout read off an activity screenshot (description, minutes, kcal_burned).
     activity: dict[str, Any] | None = None

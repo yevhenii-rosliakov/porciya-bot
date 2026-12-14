@@ -209,7 +209,7 @@ async def test_someone_elses_meal_is_just_chat(db, settings, fake_bot) -> None:
     meal_id = await _meal_with_review(db, uid=8)  # Petro's meal
     r, client = responder(fake_bot, db, settings, [text_response("Це не твій бургер 😏")])
     await r.respond(msg("там половина", reply_to=msg("3/10", user=BOT, mid=10)))
-    assert client.messages.calls[0]["model"] == "claude-haiku-5-5"  # plain chat reply
+    assert client.messages.calls[0]["model"] == "claude-sonnet-5-5"  # plain chat reply
     async with db.session() as s:
         assert (await s.get(Meal, meal_id)).kcal == 850
 

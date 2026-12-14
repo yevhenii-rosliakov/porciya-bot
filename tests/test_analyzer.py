@@ -147,17 +147,16 @@ async def test_summary_on_sonnet(settings) -> None:
     assert call["model"] == SONNET and call["output_config"]["format"]["schema"] == DAY_SCHEMA
 
 
-async def test_short_reply_and_chat_on_haiku(settings) -> None:
+async def test_short_reply_and_chat_on_sonnet(settings) -> None:
     analyzer, client = make_analyzer(settings, [text_response("Це кіт."), text_response("Ага")])
-    ctx = MealContext(**{**CTX.__dict__, "situation": "not_food"})
+    ctx = MealContext(**{**CTX.__dict__, "situation": "shared_picture"})
     assert await analyzer.short_reply(IMAGES[:1], ctx) == "Це кіт."
-    assert client.messages.calls[0]["model"] == HAIKU
-    assert (
-        '"situation": "not_food"' in client.messages.calls[0]["messages"][0]["content"][-1]["text"]
-    )
+    assert client.messages.calls[0]["model"] == SONNET
+    prompt = client.messages.calls[0]["messages"][0]["content"][-1]["text"]
+    assert '"situation": "shared_picture"' in prompt
     chat = ChatContext(language="українська", first_name="Оля", local_time="t", text="привіт")
     assert await analyzer.chat(chat) == "Ага"
-    assert client.messages.calls[1]["model"] == HAIKU
+    assert client.messages.calls[1]["model"] == SONNET
     assert "відповідь у чаті" in client.messages.calls[1]["system"][0]["text"]
 
 

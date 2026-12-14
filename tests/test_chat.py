@@ -100,7 +100,7 @@ async def test_reply_to_bot_gets_answer_with_context(db, settings, fake_bot) -> 
     assert fake_bot.sent[0]["text"] == "Ні, це 3/10."
     assert fake_bot.sent[0]["reply_parameters"].message_id == 50
     call = client.messages.calls[0]
-    assert call["model"] == "claude-haiku-5-5"
+    assert call["model"] == "claude-sonnet-5-5"
     assert "відповідь у чаті" in call["system"][0]["text"]
     prompt = call["messages"][0]["content"][0]["text"]
     assert "Бургер" in prompt and "чого так мало?" in prompt

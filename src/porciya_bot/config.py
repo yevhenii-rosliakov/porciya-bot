@@ -41,7 +41,8 @@ class Settings(BaseSettings):
     model_summary: str = "claude-sonnet-5-5"
     # Comments on a workout screenshot (gym, cardio) in the persona.
     model_activity: str = "claude-sonnet-5-5"
-    model_reply: str = "claude-haiku-5-5"
+    # Chat replies and meme reactions: tone and humor matter, so Sonnet, not Haiku.
+    model_reply: str = "claude-sonnet-5-5"
     # A reply to a meal's review: decides whether it corrects the meal and recomputes it.
     model_correct: str = "claude-sonnet-5-5"
     # Reads activity factors and the weight goal off /activity and /about (rare, small).
