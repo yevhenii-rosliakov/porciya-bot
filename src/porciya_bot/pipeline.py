@@ -532,6 +532,8 @@ class MealPipeline:
             result = await self.analyzer.review_activity(activity_screens, ctx)
             return _Outcome("activity", result, activity=activity)
 
-        ctx.situation = "menu_only" if menus else "not_food"
+        # The model sees a neutral "shared_picture" label: "not_food" primed it to open
+        # with "це не їжа". Stats keep the internal "not_food" kind.
+        ctx.situation = "menu_only" if menus else "shared_picture"
         text = await self.analyzer.short_reply(images, ctx)
-        return _Outcome(ctx.situation, text=text)
+        return _Outcome("menu_only" if menus else "not_food", text=text)

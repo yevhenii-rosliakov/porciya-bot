@@ -393,7 +393,7 @@ async def test_not_food_gets_short_haiku_reply(db, settings, fake_bot) -> None:
     await p.process(meal(30))
     assert await count(db, Meal) == 0 and await count(db, DailySummary) == 0
     assert models(client) == [HAIKU, HAIKU]
-    assert '"situation": "not_food"' in last_prompt(client)
+    assert '"situation": "shared_picture"' in last_prompt(client)
     assert fake_bot.sent[0]["text"] == "Кіт не їжа 🐈"
 
 
