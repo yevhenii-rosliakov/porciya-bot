@@ -30,7 +30,7 @@ config:
     # Comments on a workout screenshot (gym, cardio: calories burned).
     activity: claude-sonnet-5-5
     # Short replies: not-food/unclear photos, replies to the bot and @mentions.
-    reply: claude-haiku-5-5
+    reply: claude-sonnet-5-5
     # A reply under a meal's review: decides whether it corrects the meal and recomputes it.
     correct: claude-sonnet-5-5
     # Reads activity factors and the weight goal off /activity and /about.
