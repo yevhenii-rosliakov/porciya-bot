@@ -20,6 +20,10 @@ index, pick exactly one role:
 
 A screenshot showing one meal's entry inside the day view counts as `day_screenshot` only
 if the day's food totals are visible and prominent; otherwise `meal_screenshot`.
+A list of food items under a single meal header with its own kcal ("Обід 959 ккал",
+"Сніданок", "Lunch", "Śniadanie") is a `meal_screenshot`, even with no macros and no
+day totals. When a food photo comes with an app screenshot, the screenshot is usually
+that meal's entry.
 A day view whose food totals are prominent stays `day_screenshot` even if it also lists
 exercise; `activity_screenshot` is for screens that are mainly about the workout.
 Return one entry per image.
