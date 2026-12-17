@@ -232,6 +232,7 @@ async def upsert_daily_summary(
     fat_g: int,
     carbs_g: int,
     burned_kcal: int = 0,
+    fiber_g: int = 0,
     source: str = "screenshot",
 ) -> DailySummary:
     row = await session.get(DailySummary, (user_id, day))
@@ -240,9 +241,20 @@ async def upsert_daily_summary(
         session.add(row)
     row.kcal, row.protein_g, row.fat_g, row.carbs_g = kcal, protein_g, fat_g, carbs_g
     row.burned_kcal = burned_kcal
+    row.fiber_g = fiber_g
     row.source = source
     await session.flush()
     return row
+
+
+async def summaries_between(
+    session: AsyncSession, user_id: int, first: date, last: date
+) -> list[DailySummary]:
+    """A user's day summaries for local days ``first``..``last`` (inclusive)."""
+    stmt = select(DailySummary).where(
+        DailySummary.user_id == user_id, DailySummary.date >= first, DailySummary.date <= last
+    )
+    return list((await session.execute(stmt)).scalars())
 
 
 # --- jokes ---------------------------------------------------------------------------------

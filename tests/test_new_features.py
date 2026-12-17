@@ -380,7 +380,7 @@ async def test_backfill_only_users_with_texts_and_no_factors(db, settings) -> No
         (await add_user(s, 1)).activity = "склад"
         await add_user(s, 2)  # nothing to read
         done = await add_user(s, 3)
-        done.about, done.activity_factor_total = "x", 1.2
+        done.about, done.activity_factor_total, done.special_condition = "x", 1.2, "none"
         await s.commit()
     assert await backfill_factors(db, analyzer) == 1
     async with db.session() as s:
