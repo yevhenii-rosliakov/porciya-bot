@@ -125,6 +125,56 @@ async def test_photo_and_screenshot_store_logged_numbers(db, settings, fake_bot)
     )
 
 
+async def test_screenshot_mislabelled_next_to_a_food_photo_is_kept(
+    db, settings, fake_bot, caplog
+) -> None:
+    # Haiku labelled the meal's app screenshot "day_screenshot": it used to be dropped,
+    # and the reviewer said there was no screenshot.
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("day_screenshot", "food_photo", "food_photo")),
+            text_response(extract_json(kcal=959, macros_shown=False)),
+            text_response(review_json(macros_from="screenshot", screenshot_matches_photo="match")),
+        ],
+    )
+    with caplog.at_level("INFO", logger="porciya_bot.pipeline"):
+        await p.process(meal(10, 11, 12))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert models(client) == [HAIKU, HAIKU, SONNET]  # classify, extract (meal), review
+    assert "Scope: meal" in client.messages.calls[1]["messages"][0]["content"][-1]["text"]
+    review_content = client.messages.calls[2]["messages"][0]["content"]
+    assert sum(b["type"] == "image" for b in review_content) == 3
+    assert (row.kcal, row.macros_source) == (959, "screenshot")
+    processed = next(r for r in caplog.records if r.msg == "meal processed")
+    assert processed.roles == ["meal_screenshot", "food_photo", "food_photo"]
+
+
+async def test_other_image_next_to_a_food_photo_goes_to_the_reviewer(
+    db, settings, fake_bot
+) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo", "other")),
+            text_response(extract_json(confidence=0.2)),
+            text_response(extract_json(confidence=0.2)),
+            text_response(review_json()),
+        ],
+    )
+    await p.process(meal(10, 11))
+    review_content = client.messages.calls[-1]["messages"][0]["content"]
+    assert sum(b["type"] == "image" for b in review_content) == 2
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert row.macros_source == "estimate"  # unreadable, the reviewer kept the photo estimate
+
+
 async def test_logged_weight_is_shown_above_the_macros(db, settings, fake_bot) -> None:
     p, _ = make_pipeline(
         fake_bot,

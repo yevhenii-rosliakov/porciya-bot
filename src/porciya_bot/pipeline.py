@@ -68,6 +68,8 @@ class _Outcome:
     # A restaurant menu / dish card was part of the meal.
     had_menu: bool = False
     text: str | None = None
+    # The role each image was given (after the fixes below), for the logs.
+    roles: list[str] | None = None
 
 
 @dataclass
@@ -343,7 +345,10 @@ class MealPipeline:
             self._state[meal.token] = _MealState(
                 prev_meal_id, reply_id, time.monotonic(), replaced_activity_id
             )
-            log.info("meal processed", extra={"chat_id": chat_id, "kind": outcome.kind})
+            log.info(
+                "meal processed",
+                extra={"chat_id": chat_id, "kind": outcome.kind, "roles": outcome.roles},
+            )
             return
 
         review = result.review
@@ -483,6 +488,7 @@ class MealPipeline:
                 "chat_id": chat_id,
                 "kind": outcome.kind,
                 "images": len(images),
+                "roles": outcome.roles,
                 "rev": meal.revision,
                 "resent": isinstance(review, MealReview) and review.same_meal_as_previous,
             },
@@ -502,11 +508,43 @@ class MealPipeline:
         if not images:
             ctx.previous_meal = previous_meal
             return _Outcome("meal", await self.analyzer.review([], ctx))
+        return await self._analyze_images(images, ctx, now_local, lang, previous_meal)
+
+    async def _analyze_images(
+        self,
+        images: list[ImageData],
+        ctx: MealContext,
+        now_local: datetime,
+        lang: str,
+        previous_meal: dict[str, Any] | None,
+    ) -> _Outcome:
         roles = await self.analyzer.classify(images)
         if roles is None:
             # Classification unusable: treat everything as the meal and let the reviewer,
             # which sees all the images, sort it out.
             roles = dict.fromkeys(range(len(images)), "food_photo")
+        if "food_photo" in roles.values():
+            # A food photo sent together with a "day" or "other" screenshot: the screenshot
+            # is almost always this meal's calorie-app entry that the classifier got wrong
+            # (e.g. a meal list under its own "Обід 959 ккал" header). Dropping it would
+            # lose the source of truth; the reviewer checks it matches the plate anyway.
+            for i, role in roles.items():
+                if role in ("day_screenshot", "other"):
+                    log.info("image relabelled as meal screenshot", extra={"was": role})
+                    roles[i] = "meal_screenshot"
+        outcome = await self._route(images, roles, ctx, now_local, lang, previous_meal)
+        outcome.roles = [roles[i] for i in range(len(images))]
+        return outcome
+
+    async def _route(
+        self,
+        images: list[ImageData],
+        roles: dict[int, str],
+        ctx: MealContext,
+        now_local: datetime,
+        lang: str,
+        previous_meal: dict[str, Any] | None,
+    ) -> _Outcome:
 
         def having(role: str) -> list[ImageData]:
             return [img for i, img in enumerate(images) if roles[i] == role]
