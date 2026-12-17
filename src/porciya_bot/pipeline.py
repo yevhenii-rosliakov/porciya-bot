@@ -36,6 +36,7 @@ from .db import repo, stats
 from .db.models import Activity, Meal, utcnow
 from .db.repo import Database
 from .i18n import t
+from .maintenance import observed_maintenance
 from .meal_buffer import BufferedMeal
 from .profile import profile_payload
 from .ratelimit import Quota, Verdict
@@ -261,8 +262,15 @@ class MealPipeline:
                 exclude_activity_id=replaced_activity_id,
             )
             jokes = await repo.recent_jokes(session, user.id, s.joke_history_size)
+            entries = await repo.weights(session, user.id)
             profile = profile_payload(
-                user, await repo.weights(session, user.id), burned_today=before.burned_kcal
+                user,
+                entries,
+                burned_today=before.burned_kcal,
+                eatback=s.workout_eatback,
+                observed_maintenance=await observed_maintenance(
+                    session, user, entries, now_local.date(), s.tz, s.workout_eatback
+                ),
             )
             previous = (
                 await repo.latest_meal(
@@ -286,6 +294,8 @@ class MealPipeline:
                 "protein_g": before.protein_g,
                 "fat_g": before.fat_g,
                 "carbs_g": before.carbs_g,
+                "fiber_g": before.fiber_g,
+                "alcohol_g": before.alcohol_g,
                 "meals_logged": before.meals,
                 "from_daily_summary_screenshot": before.source == "summary",
                 "burned_kcal": before.burned_kcal,
@@ -303,6 +313,9 @@ class MealPipeline:
                 "protein_g": previous.protein_g,
                 "fat_g": previous.fat_g,
                 "carbs_g": previous.carbs_g,
+                "alcohol_g": previous.alcohol_g,
+                "fiber_g": previous.fiber_g,
+                "meal_type": previous.meal_type,
                 "macros_from": previous.macros_source,
                 "health_score": previous.health_score,
             }
@@ -358,6 +371,8 @@ class MealPipeline:
                     "protein_g": review.protein_g,
                     "fat_g": review.fat_g,
                     "carbs_g": review.carbs_g,
+                    "alcohol_g": review.alcohol_g,
+                    "fiber_g": review.fiber_g,
                 }
                 if outcome.macros and not mismatch:
                     # A kcal-only screenshot keeps its kcal; the reviewer estimates
@@ -393,6 +408,7 @@ class MealPipeline:
                         **numbers,
                         macros_source=macros_source,
                         estimated_kcal=review.estimated_kcal or None,
+                        meal_type=review.meal_type,
                         health_score=review.health_score,
                         is_junk=review.is_junk,
                         kind="meal",
@@ -406,6 +422,7 @@ class MealPipeline:
                     day=self.summary_day(now_local),
                     **outcome.macros.as_dict(),
                     burned_kcal=outcome.macros.burned_kcal,
+                    fiber_g=outcome.macros.fiber_g,
                     source="screenshot",
                 )
             elif isinstance(review, ActivityReview) and outcome.activity is not None:
@@ -444,6 +461,8 @@ class MealPipeline:
                     carbs=numbers["carbs_g"],
                 )
             )
+            if numbers.get("alcohol_g"):
+                text += "\n" + t("alcohol_line", lang, alcohol=numbers["alcohol_g"])
         reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
         if reply_id and (stored_meal_id or stored_activity_id):
             async with self.db.session() as session:
@@ -519,7 +538,11 @@ class MealPipeline:
             # Day totals without macros would be stored as 0 g protein/fat/carbs.
             if macros is None or not macros.macros_shown:
                 return _Outcome("unreadable", text=t("errors.unreadable_screenshot", lang))
-            ctx.logged_macros = {**macros.as_dict(), "burned_kcal": macros.burned_kcal}
+            ctx.logged_macros = {
+                **macros.as_dict(),
+                "fiber_g": macros.fiber_g,
+                "burned_kcal": macros.burned_kcal,
+            }
             ctx.summary_date = self.summary_day(now_local).isoformat()
             result = await self.analyzer.summarize_day(day_screens, ctx)
             return _Outcome("daily_summary", result, macros, had_screenshot=True)

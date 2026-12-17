@@ -19,6 +19,7 @@ from .db import repo, stats
 from .db.models import Meal, utcnow
 from .db.repo import Database
 from .i18n import t
+from .maintenance import observed_maintenance
 from .pipeline import MealPipeline
 from .profile import profile_payload
 from .ratelimit import Quota
@@ -127,8 +128,15 @@ class ChatResponder:
         async with self.db.session() as session:
             user = await repo.get_user(session, u.id)
             totals = await stats.daily_totals(session, u.id, now_local.date(), s.tz)
+            entries = await repo.weights(session, u.id)
             profile = profile_payload(
-                user, await repo.weights(session, u.id), burned_today=totals.burned_kcal
+                user,
+                entries,
+                burned_today=totals.burned_kcal,
+                eatback=s.workout_eatback,
+                observed_maintenance=await observed_maintenance(
+                    session, user, entries, now_local.date(), s.tz, s.workout_eatback
+                ),
             )
             if bot_message and target is not None:
                 entry = await repo.entry_for_message(session, chat_id, target.message_id)
@@ -149,7 +157,10 @@ class ChatResponder:
                 "protein_g": totals.protein_g,
                 "fat_g": totals.fat_g,
                 "carbs_g": totals.carbs_g,
+                "fiber_g": totals.fiber_g,
+                "alcohol_g": totals.alcohol_g,
                 "meals_logged": totals.meals,
+                "burned_kcal": totals.burned_kcal,
             },
             profile=profile,
         )
@@ -181,6 +192,9 @@ class ChatResponder:
             "protein_g": meal.protein_g,
             "fat_g": meal.fat_g,
             "carbs_g": meal.carbs_g,
+            "alcohol_g": meal.alcohol_g,
+            "fiber_g": meal.fiber_g,
+            "meal_type": meal.meal_type or "main",
             "macros_source": meal.macros_source,
             "estimated_kcal_from_photo": meal.estimated_kcal,
             "health_score": meal.health_score,
@@ -210,6 +224,8 @@ class ChatResponder:
                 fat=answer.fat_g,
                 carbs=answer.carbs_g,
             )
+            if answer.alcohol_g:
+                text += "\n" + t("alcohol_line", lang, alcohol=answer.alcohol_g)
         await self.pipeline.send_html(chat_id, text, reply_to=message.message_id)
         log.info(
             "meal reply answered",
@@ -229,6 +245,7 @@ class ChatResponder:
                 c.fat_g,
                 c.carbs_g,
             )
+            row.alcohol_g, row.fiber_g = c.alcohol_g, c.fiber_g
             row.health_score = c.health_score
             row.macros_source = "corrected"
             await session.commit()

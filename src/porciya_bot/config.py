@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     joke_history_size: int = Field(default=10, ge=0)
     # A daily summary posted before this local hour counts for the previous day.
     summary_cutoff_hour: int = Field(default=4, ge=0, le=12)
+    # Share of workout kcal added to the day's calorie budget. Watches and apps overstate
+    # burned calories by 30–90%, so by default only half is eaten back.
+    workout_eatback: float = Field(default=0.5, ge=0, le=1)
 
     log_level: str = "INFO"
     health_port: int = 8080

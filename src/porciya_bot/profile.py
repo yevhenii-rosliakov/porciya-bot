@@ -9,7 +9,9 @@ from typing import Any
 from .db.models import User, WeightEntry
 
 MIN_KG, MAX_KG = 20.0, 400.0
-MIN_AGE, MAX_AGE = 10, 120
+# The targets are adult formulas (Mifflin-St Jeor, adult protein and calorie floors). For
+# teenagers growth changes everything, so the bot doesn't store or use an age under 18.
+MIN_AGE, MAX_AGE = 18, 120
 MIN_CM, MAX_CM = 100, 250
 SEXES = ("male", "female")
 _SEX_WORDS = {
@@ -24,11 +26,47 @@ WEIGHT_TREND_SIZE = 5
 DEFAULT_ACTIVITY_FACTOR = 1.2
 ACTIVITY_FACTORS = (1.2, 1.375, 1.55, 1.725, 1.9)
 GOALS = ("lose", "gain", "maintain")
-GOAL_ADJUST_KCAL = {"lose": -500, "gain": 300, "maintain": 0}
-MIN_TARGET_KCAL = 1200
-PROTEIN_G_PER_KG = 1.6
-# Above this BMI protein is counted on the weight at this BMI (lean mass, not fat, needs it).
-PROTEIN_BMI_CAP = 27
+# Energy in a kilogram of body weight lost or gained (mostly fat, some water and lean mass).
+KCAL_PER_KG = 7700
+
+# Goal adjustment, as a share of maintenance so it scales with the person (see
+# goal_adjust_kcal for the reasoning).
+CUT_SHARE = 0.20
+# Never a deficit that would lose more than this share of body weight a week...
+MAX_WEEKLY_LOSS_SHARE = 0.01
+# ...nor more than this many kcal a day, however big the person is.
+MAX_DEFICIT_KCAL = 1000
+SURPLUS_SHARE = 0.10
+MIN_SURPLUS_KCAL, MAX_SURPLUS_KCAL = 150, 500
+# Lowest daily target the bot will ever give, by sex.
+MIN_TARGET_KCAL = {"female": 1200, "male": 1500}
+
+# Share of workout kcal (from watches and apps) added to the day's budget, by default.
+# Trackers overstate burned calories by 30–90%, so eating all of them back stalls a cut.
+DEFAULT_WORKOUT_EATBACK = 0.5
+
+# Protein, g per kg of reference weight: (min, target, max) per goal.
+PROTEIN_G_PER_KG = {
+    "maintain": (1.2, 1.4, 1.6),
+    "lose": (1.6, 1.8, 2.2),
+    "gain": (1.6, 1.8, 2.2),
+}
+# Maintaining with regular training: the top of the maintain range.
+PROTEIN_TRAINING_G_PER_KG = 1.6
+# Older adults lose muscle faster: never below this, whatever the goal.
+OLDER_AGE = 65
+OLDER_MIN_PROTEIN_G_PER_KG = 1.2
+# Above this BMI, weight-based targets are counted on the weight at this BMI (lean mass,
+# not fat, needs protein and drives energy use).
+REFERENCE_BMI_CAP = 27
+# Fibre: 14 g per 1000 kcal of the daily target, but never below 25 g.
+FIBER_G_PER_1000_KCAL = 14
+MIN_FIBER_G = 25
+
+# Read off /about: a pregnancy, breastfeeding or a condition where a doctor should set the
+# diet. Anything but "none" means no deficit and no protein upsell.
+SPECIAL_CONDITIONS = ("none", "pregnant", "breastfeeding", "medical")
+
 # Weigh-ins averaged for the trend (a month): water and salt swing a single weigh-in by
 # 1–2 kg, and a week of averages is still noisy for people who weigh in rarely.
 TREND_DAYS = 30
@@ -48,12 +86,28 @@ def parse_weight(raw: str | None) -> float | None:
     return kg if MIN_KG <= kg <= MAX_KG else None
 
 
-def parse_age(raw: str | None) -> int | None:
+def _int_or_none(raw: str | None) -> int | None:
     try:
-        age = int((raw or "").strip())
+        return int((raw or "").strip())
     except ValueError:
         return None
-    return age if MIN_AGE <= age <= MAX_AGE else None
+
+
+def parse_age(raw: str | None) -> int | None:
+    """An adult age (``MIN_AGE``..``MAX_AGE``), or None."""
+    age = _int_or_none(raw)
+    return age if age is not None and MIN_AGE <= age <= MAX_AGE else None
+
+
+def age_too_young(raw: str | None) -> bool:
+    """A real age under ``MIN_AGE``: gets its own message, not the usage hint."""
+    age = _int_or_none(raw)
+    return age is not None and 0 < age < MIN_AGE
+
+
+def is_adult(user: User | None) -> bool:
+    """Age known and at least ``MIN_AGE`` (old rows may still hold a younger age)."""
+    return user is not None and user.age is not None and user.age >= MIN_AGE
 
 
 def parse_height(raw: str | None) -> int | None:
@@ -82,7 +136,7 @@ def parse_sex(raw: str | None) -> str | None:
 
 def bmr_kcal(user: User | None, kg: float | None) -> int | None:
     """Basal metabolic rate by Mifflin-St Jeor, or None if a number is missing."""
-    if user is None or kg is None or not user.age or not user.height_cm:
+    if user is None or kg is None or not is_adult(user) or not user.height_cm:
         return None
     if user.sex not in SEXES:
         return None
@@ -97,51 +151,181 @@ def snap_factor(value: float | None) -> float | None:
     return min(ACTIVITY_FACTORS, key=lambda f: abs(f - value))
 
 
+def has_condition(user: User | None) -> bool:
+    """Pregnant, breastfeeding or a medical condition (see ``SPECIAL_CONDITIONS``)."""
+    return user is not None and user.special_condition in SPECIAL_CONDITIONS[1:]
+
+
+def effective_goal(user: User | None) -> str:
+    """The weight goal the maths uses: always ``maintain`` with a special condition."""
+    if user is None or has_condition(user) or user.goal not in GOALS:
+        return "maintain"
+    return user.goal
+
+
+def reference_weight(user: User | None, kg: float) -> float:
+    """Weight for weight-based targets: above BMI 27 it's the weight at BMI 27.
+
+    Fat needs little protein and burns little energy, so "g or kcal per kg" on the raw
+    weight overshoots for heavy people. Without a height there's nothing to cap with."""
+    if user is not None and user.height_cm:
+        m = user.height_cm / 100
+        return min(kg, REFERENCE_BMI_CAP * m * m)
+    return kg
+
+
+def goal_adjust_kcal(goal: str, maintenance: int, kg: float) -> int:
+    """Daily kcal added to maintenance for the goal (negative for a cut).
+
+    A fixed −500/+300 is a crash diet for a small woman and barely a dent for a big man,
+    so it's a share of maintenance instead:
+
+    - ``lose``: −20% of maintenance, a moderate cut people can hold for months. Capped so
+      the person loses at most ~1% of body weight a week (faster loss eats muscle) and
+      never by more than 1000 kcal a day.
+    - ``gain``: +10% of maintenance, clamped to 150–500 kcal: enough to build muscle,
+      not so much that most of the gain is fat.
+    - ``maintain``: 0.
+    """
+    if goal == "lose":
+        weekly_cap = kg * MAX_WEEKLY_LOSS_SHARE * KCAL_PER_KG / 7
+        return -round(min(maintenance * CUT_SHARE, weekly_cap, MAX_DEFICIT_KCAL))
+    if goal == "gain":
+        return round(min(MAX_SURPLUS_KCAL, max(MIN_SURPLUS_KCAL, maintenance * SURPLUS_SHARE)))
+    return 0
+
+
+@dataclass(frozen=True)
+class ProteinRange:
+    """Daily protein in g: what to aim for and the sensible range around it."""
+
+    min_g: int
+    target_g: int
+    max_g: int
+
+
+def protein_range(user: User | None, kg: float | None) -> ProteinRange | None:
+    """Daily protein by goal and age, on the reference weight; None when it shouldn't be
+    given (no weight, under 18, or a medical condition where a doctor sets it: kidney
+    disease needs less protein, and the bot can't tell which condition it is)."""
+    if kg is None or (user is not None and user.age is not None and user.age < MIN_AGE):
+        return None
+    if user is not None and user.special_condition == "medical":
+        return None
+    goal = effective_goal(user)
+    low, target, high = PROTEIN_G_PER_KG[goal]
+    trains = (
+        user is not None
+        and user.activity_factor_total is not None
+        and user.activity_factor_total > (user.activity_factor_work or DEFAULT_ACTIVITY_FACTOR)
+    )
+    # Training on maintenance: the top of the range. Not with a special condition: no
+    # protein upsell beyond what maintenance needs anyway.
+    if goal == "maintain" and trains and not has_condition(user):
+        target = PROTEIN_TRAINING_G_PER_KG
+    if user is not None and user.age is not None and user.age >= OLDER_AGE:
+        low = max(low, OLDER_MIN_PROTEIN_G_PER_KG)
+        target = max(target, OLDER_MIN_PROTEIN_G_PER_KG)
+    ref = reference_weight(user, kg)
+    return ProteinRange(round(ref * low), round(ref * target), round(ref * high))
+
+
+def protein_target_g(user: User | None, kg: float | None) -> int | None:
+    rng = protein_range(user, kg)
+    return rng.target_g if rng else None
+
+
+def fiber_target_g(kcal: int) -> int:
+    return max(MIN_FIBER_G, round(kcal / 1000 * FIBER_G_PER_1000_KCAL))
+
+
 @dataclass(frozen=True)
 class Targets:
     """What the person should eat today. ``kcal`` already includes today's workouts."""
 
     kcal: int
-    protein_g: int | None
+    protein: ProteinRange | None
+    fiber_g: int
     # Pieces, so replies and /today can explain the number.
+    maintenance_kcal: int
+    # "formula" (BMR × activity factor) or "observed" (real intake vs the weight trend).
+    source: str
+    goal_adjust_kcal: int
     base_kcal: int
+    min_kcal: int
     burned_kcal: int
+    # The share of ``burned_kcal`` actually added to the budget (see the eat-back factor).
+    burned_counted_kcal: int
     goal: str
+    special_condition: str | None = None
+
+    @property
+    def protein_g(self) -> int | None:
+        return self.protein.target_g if self.protein else None
+
+    @property
+    def protein_min_g(self) -> int | None:
+        return self.protein.min_g if self.protein else None
+
+    @property
+    def protein_max_g(self) -> int | None:
+        return self.protein.max_g if self.protein else None
 
 
-def targets(user: User | None, kg: float | None, burned_today: int = 0) -> Targets | None:
-    """Today's calorie target (and protein), or None when the BMR can't be computed.
+def targets(
+    user: User | None,
+    kg: float | None,
+    burned_today: int = 0,
+    *,
+    eatback: float = DEFAULT_WORKOUT_EATBACK,
+    observed_maintenance: int | None = None,
+) -> Targets | None:
+    """Today's calorie target (and protein, fibre), or None when the BMR can't be computed.
 
-    Mifflin-St Jeor BMR × activity factor, ± the goal, + calories burned in logged
-    workouts. On a day with logged workouts only the work/daily-movement factor is used, so
-    training isn't counted twice; otherwise the factor that includes regular training.
+    Maintenance is the observed one when there's enough data (see maintenance.py: it
+    already leaves out the counted share of workouts), else Mifflin-St Jeor BMR × activity
+    factor. Then the goal adjustment, the floor by sex, and ``eatback`` × the calories
+    burned in workouts today.
+
+    On a day with burned kcal only the work/daily-movement factor is used, so training
+    isn't counted twice; otherwise the factor that includes regular training. That holds
+    for a day-summary screenshot's burned total too: apps often fold steps into it, and
+    the work factor is the part of the formula that covers steps.
     """
     bmr = bmr_kcal(user, kg)
     if bmr is None or user is None or kg is None:
         return None
-    if burned_today > 0:
-        factor = user.activity_factor_work or DEFAULT_ACTIVITY_FACTOR
+    burned = max(0, burned_today)
+    if observed_maintenance is not None:
+        maintenance, source = observed_maintenance, "observed"
     else:
-        factor = user.activity_factor_total or user.activity_factor_work or DEFAULT_ACTIVITY_FACTOR
-    goal = user.goal if user.goal in GOALS else "maintain"
-    base = max(MIN_TARGET_KCAL, round(bmr * factor) + GOAL_ADJUST_KCAL[goal])
+        if burned > 0:
+            factor = user.activity_factor_work or DEFAULT_ACTIVITY_FACTOR
+        else:
+            factor = (
+                user.activity_factor_total or user.activity_factor_work or DEFAULT_ACTIVITY_FACTOR
+            )
+        maintenance, source = round(bmr * factor), "formula"
+    goal = effective_goal(user)
+    adjust = goal_adjust_kcal(goal, maintenance, kg)
+    floor = MIN_TARGET_KCAL[user.sex or "female"]
+    base = max(floor, maintenance + adjust)
+    counted = round(burned * min(1.0, max(0.0, eatback)))
+    kcal = base + counted
     return Targets(
-        kcal=base + max(0, burned_today),
-        protein_g=protein_target_g(user, kg),
+        kcal=kcal,
+        protein=protein_range(user, kg),
+        fiber_g=fiber_target_g(kcal),
+        maintenance_kcal=maintenance,
+        source=source,
+        goal_adjust_kcal=adjust,
         base_kcal=base,
-        burned_kcal=max(0, burned_today),
+        min_kcal=floor,
+        burned_kcal=burned,
+        burned_counted_kcal=counted,
         goal=goal,
+        special_condition=user.special_condition if has_condition(user) else None,
     )
-
-
-def protein_target_g(user: User | None, kg: float | None) -> int | None:
-    if kg is None:
-        return None
-    ref = kg
-    if user is not None and user.height_cm:
-        m = user.height_cm / 100
-        ref = min(kg, PROTEIN_BMI_CAP * m * m)
-    return round(ref * PROTEIN_G_PER_KG)
 
 
 @dataclass(frozen=True)
@@ -219,12 +403,21 @@ def weight_change(entries: list[WeightEntry]) -> WeightChange | None:
 
 
 def profile_payload(
-    user: User | None, entries: list[WeightEntry], burned_today: int = 0
+    user: User | None,
+    entries: list[WeightEntry],
+    burned_today: int = 0,
+    *,
+    eatback: float = DEFAULT_WORKOUT_EATBACK,
+    observed_maintenance: int | None = None,
 ) -> dict[str, Any]:
-    """Profile for the model's context. Only filled-in fields are included."""
+    """Profile for the model's context. Only filled-in fields are included.
+
+    Every number the bot computes goes in here, so the model reads it instead of doing
+    the arithmetic, and its number is the same one /today shows."""
     out: dict[str, Any] = {}
     if user is not None:
-        if user.age:
+        # An age under 18 (old rows) is never sent: the adult maths doesn't apply.
+        if is_adult(user):
             out["age"] = user.age
         if user.sex:
             out["sex"] = user.sex
@@ -234,6 +427,8 @@ def profile_payload(
             out["daily_activity"] = user.activity
         if user.about:
             out["about_me"] = user.about
+        if has_condition(user):
+            out["special_condition"] = user.special_condition
     if entries:
         out["weight_kg"] = entries[-1].kg
         out["weight_history"] = [
@@ -248,16 +443,29 @@ def profile_payload(
             if trend.delta is not None:
                 out["weight_30day_average_change_vs_previous_30days_kg"] = trend.delta
     kg = entries[-1].kg if entries else None
-    # Computed here so the model doesn't do the arithmetic, and so its number is the same
-    # one /today shows.
+    if kg is not None:
+        out["reference_weight_kg"] = round(reference_weight(user, kg), 1)
+    if user is not None and user.sex in SEXES:
+        out["min_kcal"] = MIN_TARGET_KCAL[user.sex]
     bmr = bmr_kcal(user, kg)
     if bmr is not None:
         out["bmr_kcal_mifflin_st_jeor"] = bmr
-    target = targets(user, kg, burned_today)
+    target = targets(
+        user, kg, burned_today, eatback=eatback, observed_maintenance=observed_maintenance
+    )
     if target is not None:
         out["daily_kcal_target_today"] = target.kcal
         out["daily_kcal_target_goal"] = target.goal
-    protein = protein_target_g(user, kg)
+        out["maintenance_kcal"] = target.maintenance_kcal
+        out["maintenance_source"] = target.source
+        if target.source == "observed":
+            out["observed_maintenance_kcal"] = target.maintenance_kcal
+        if target.burned_kcal:
+            out["workout_kcal_burned_today"] = target.burned_kcal
+            out["workout_kcal_counted_in_target"] = target.burned_counted_kcal
+        out["daily_fiber_target_g"] = target.fiber_g
+    protein = protein_range(user, kg)
     if protein is not None:
-        out["daily_protein_target_g"] = protein
+        out["daily_protein_target_g"] = protein.target_g
+        out["daily_protein_range_g"] = [protein.min_g, protein.max_g]
     return out

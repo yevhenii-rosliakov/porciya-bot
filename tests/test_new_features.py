@@ -282,14 +282,15 @@ def test_targets_use_factor_goal_and_workouts() -> None:
     # BMR = 10*90 + 6.25*180 - 5*30 + 5 = 1880
     t = targets(u, 90.0)
     assert t is not None
-    assert (t.base_kcal, t.kcal, t.goal) == (
-        round(1880 * 1.55) - 500,
-        round(1880 * 1.55) - 500,
-        "lose",
-    )
-    # A day with a logged workout: the work-only factor, plus the burned kcal.
+    # Maintenance 1880 × 1.55 = 2914, a 20% cut = 583.
+    assert (t.maintenance_kcal, t.goal_adjust_kcal, t.kcal, t.goal) == (2914, -583, 2331, "lose")
+    assert t.source == "formula"
+    # A day with a logged workout: the work-only factor (2256 − 451), plus half the burned.
     t2 = targets(u, 90.0, burned_today=400)
-    assert t2 is not None and t2.kcal == round(1880 * 1.2) - 500 + 400
+    assert t2 is not None
+    assert (t2.base_kcal, t2.burned_kcal, t2.burned_counted_kcal, t2.kcal) == (1805, 400, 200, 2005)
+    full = targets(u, 90.0, burned_today=400, eatback=1.0)
+    assert full is not None and full.kcal == 2205
 
 
 def test_targets_defaults_and_floor() -> None:
@@ -303,10 +304,11 @@ def test_targets_defaults_and_floor() -> None:
 
 
 def test_protein_target_caps_on_bmi() -> None:
-    assert protein_target_g(user(), 70.0) == 112
-    # 180 cm at BMI 27 ≈ 87.5 kg → 140 g, not 1.6 × 130.
-    assert protein_target_g(user(), 130.0) == 140
-    assert protein_target_g(user(height_cm=None), 130.0) == 208
+    # Maintenance without training: 1.4 g/kg.
+    assert protein_target_g(user(), 70.0) == 98
+    # 180 cm at BMI 27 ≈ 87.5 kg → 122 g, not 1.4 × 130.
+    assert protein_target_g(user(), 130.0) == 122
+    assert protein_target_g(user(height_cm=None), 130.0) == 182
     assert protein_target_g(user(), None) is None
 
 
@@ -322,9 +324,16 @@ def test_snap_factor() -> None:
 def test_payload_carries_targets() -> None:
     entries = [WeightEntry(kg=90.0, recorded_at=datetime(2026, 12, 1))]
     payload = profile_payload(user(goal="gain"), entries)
-    assert payload["daily_kcal_target_today"] == round(1880 * 1.2) + 300
+    # 2256 + 10% = 226 kcal surplus.
+    assert payload["daily_kcal_target_today"] == 2256 + 226
     assert payload["daily_kcal_target_goal"] == "gain"
-    assert payload["daily_protein_target_g"] == 140
+    # Gaining: 1.8 g/kg on 87.5 kg (BMI 27 at 180 cm), range 1.6–2.2.
+    assert payload["daily_protein_target_g"] == 157
+    assert payload["daily_protein_range_g"] == [140, 192]
+    assert payload["daily_fiber_target_g"] == 35
+    assert (payload["min_kcal"], payload["reference_weight_kg"]) == (1500, 87.5)
+    assert payload["maintenance_source"] == "formula"
+    assert "observed_maintenance_kcal" not in payload
 
 
 def test_today_shows_target_left_or_over() -> None:
@@ -332,7 +341,8 @@ def test_today_shows_target_left_or_over() -> None:
     assert t is not None
     totals = stats.DayTotals(kcal=1000, protein_g=60, meals=2, source="meals")
     text = format_today("Оля", totals, "uk", t)
-    assert f"лишилось <b>{t.kcal - 1000}</b>" in text and "Білок: 60 з 140 г" in text
+    assert f"лишилось <b>{t.kcal - 1000}</b>" in text and "Білок: 60 з 122 г" in text
+    assert "Клітковина: 0 з 32 г" in text
     over = stats.DayTotals(kcal=t.kcal + 300, meals=5, source="meals")
     assert "перебір <b>300</b>" in format_today("Оля", over, "uk", t)
     assert "/height" in format_today("Оля", totals, "uk", None)
@@ -422,7 +432,8 @@ def test_profile_card_shows_target_and_trend() -> None:
     entries = [w(91, 10), w(90, 12)]
     u = user(first_name="Оля")
     card = format_profile(u, entries, "uk", targets(u, 90.0), weight_trend(entries))
-    assert "Середня за місяць: 90.5 кг" in card and "Норма: ≈" in card and "Білок: 140 г" in card
+    assert "Середня за місяць: 90.5 кг" in card and "Норма: ≈" in card
+    assert "Білок: 122 г на день (норма 105–140 г)" in card and "Клітковина: від 32 г" in card
 
 
 # --- the week ------------------------------------------------------------------------------
@@ -433,16 +444,18 @@ async def test_week_stats_and_photo_gap(db) -> None:
         await add_user(s, 1)
         m = await add_meal(s, 1, datetime(2026, 12, 10, 12, 0), 500)
         m.macros_source, m.estimated_kcal = "screenshot", 650
+        await add_meal(s, 1, datetime(2026, 12, 10, 18, 0), 1000)
         await add_meal(s, 1, datetime(2026, 12, 12, 12, 0), 1500)
+        await add_meal(s, 1, datetime(2026, 12, 12, 18, 0), 500)
         await add_meal(s, 1, datetime(2026, 12, 1, 12, 0), 9999)  # outside the week
         await s.commit()
         week = await stats.week_stats(s, 1, date(2026, 12, 12), TZ)
     assert week.days[0][0] == date(2026, 12, 6)
-    assert len(week.logged_days) == 2 and week.avg("kcal") == 1000
+    assert len(week.logged_days) == 2 and week.avg("kcal") == 1750
     assert (week.checked_meals, week.photo_gap_pct) == (1, 30)
     text = format_week("Оля", week, "uk", None, None)
-    assert "Сб 12.12 — 1500 ккал" in text and "Пн 07.12 — —" in text
-    assert "<b>1000 ккал</b>" in text and "<b>30%</b> більше" in text
+    assert "Сб 12.12 — 2000 ккал" in text and "Пн 07.12 — —" in text
+    assert "<b>1750 ккал</b>" in text and "<b>30%</b> більше" in text
     assert format_week("Оля", stats.WeekStats(days=[]), "uk").startswith("📭")
 
 
