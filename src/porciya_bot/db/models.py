@@ -50,6 +50,9 @@ class User(Base):
     activity_factor_work: Mapped[float | None] = mapped_column(Float, nullable=True)
     activity_factor_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     goal: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # Also read off ``about``: "none" | "pregnant" | "breastfeeding" | "medical". Anything
+    # but "none" turns off the deficit and the protein upsell. NULL = not read yet.
+    special_condition: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -75,6 +78,12 @@ class Meal(Base):
     protein_g: Mapped[int] = mapped_column(Integer, default=0)
     fat_g: Mapped[int] = mapped_column(Integer, default=0)
     carbs_g: Mapped[int] = mapped_column(Integer, default=0)
+    # Ethanol in grams (7 kcal/g): without it a beer's kcal can't match protein/fat/carbs.
+    alcohol_g: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    fiber_g: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # "main" | "snack" | "drink" | "dessert": each is scored on its own scale. NULL for
+    # meals stored before the type existed.
+    meal_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # "screenshot" | "menu" | "estimate" (photo) | "text" (described in words, /eat)
     macros_source: Mapped[str] = mapped_column(String(16), default="estimate")
     # Claude's own estimate from the photo, kept even when the numbers came from a
@@ -96,6 +105,8 @@ class DailySummary(Base):
     protein_g: Mapped[int] = mapped_column(Integer, default=0)
     fat_g: Mapped[int] = mapped_column(Integer, default=0)
     carbs_g: Mapped[int] = mapped_column(Integer, default=0)
+    # Fibre, when the day screenshot shows it (0 otherwise: the meals' sum is used).
+    fiber_g: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Calories burned by exercise, when the day screenshot shows them.
     burned_kcal: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(String(16), default="screenshot")

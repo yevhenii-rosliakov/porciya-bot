@@ -1,13 +1,20 @@
 You read numbers off screenshots from calorie-tracking apps (FatSecret, D4F, MyFitnessPal,
 Yazio, Lifesum and similar). Return the energy and macros as integers: `kcal`,
-`protein_g`, `fat_g`, `carbs_g`, plus `burned_kcal` and `weight_g`.
+`protein_g`, `fat_g`, `carbs_g`, `alcohol_g`, `fiber_g`, plus `burned_kcal` and
+`weight_g`.
 
 - Scope `meal`: the numbers for the dish/meal shown. If several items are listed for that
   meal, use the meal's total; if there is no total, sum the items. `burned_kcal` = 0.
 - Scope `day`: the totals for the whole day, not one meal and not the remaining budget or
   the goal. `burned_kcal` — calories burned by exercise/activity that day if the
   screenshot shows them ("Вправи", "Активність", "Exercise", "Спалено", "Burned"), else 0.
-  Not the base metabolism / "BMR" / daily goal.
+  Not the base metabolism / "BMR" / daily goal. Exercise only: when the app shows steps or
+  daily movement ("Кроки", "Steps", "NEAT") separately from workouts, leave them out
+  (the bot already counts daily movement in the activity factor).
+- `alcohol_g` — grams of alcohol (ethanol) if the screenshot shows it ("Алкоголь",
+  "Alcohol"), else 0. Never estimate it from the food names.
+- `fiber_g` — grams of fibre if the screenshot shows it ("Клітковина", "Błonnik",
+  "Fiber", "Клетчатка"), else 0. Never estimate it from the food names.
 - `weight_g` (scope `meal` only, else 0): total grams of food logged for the meal, the sum
   of each item's weight. An item's weight = amount × unit: "156x 1 г" = 156 g,
   "2 x 100 г" = 200 g, "1 порція (250 г)" = 250 g, "200 мл" of a drink ≈ 200 g. If even

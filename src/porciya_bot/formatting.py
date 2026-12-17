@@ -33,20 +33,35 @@ def format_today(name: str, totals: DayTotals, lang: str, target: Targets | None
         ),
         t("today.meals", lang, count=totals.meals),
     ]
+    if totals.alcohol_g:
+        lines.append(t("today.alcohol", lang, alcohol=totals.alcohol_g))
     if totals.burned_kcal:
-        lines.append(
-            t("today.burned", lang, kcal=totals.burned_kcal, net=totals.kcal - totals.burned_kcal)
-        )
+        if target is not None:
+            lines.append(
+                t(
+                    "today.burned_counted",
+                    lang,
+                    kcal=totals.burned_kcal,
+                    counted=target.burned_counted_kcal,
+                )
+            )
+        else:
+            lines.append(t("today.burned", lang, kcal=totals.burned_kcal))
     if target is not None:
         left = target.kcal - totals.kcal
         if left >= 0:
             lines.append(t("today.target_left", lang, target=target.kcal, left=left))
         else:
             lines.append(t("today.target_over", lang, target=target.kcal, over=-left))
+        if target.source == "observed":
+            lines.append(t("profile.target_observed", lang, kcal=target.maintenance_kcal))
         if target.protein_g:
             lines.append(
                 t("today.protein", lang, protein=totals.protein_g, target=target.protein_g)
             )
+        lines.append(t("today.fiber", lang, fiber=totals.fiber_g, target=target.fiber_g))
+        if target.special_condition:
+            lines.append(t("profile.special_note", lang))
     else:
         lines.append(t("today.no_target", lang))
     if totals.source == "summary":
@@ -76,6 +91,7 @@ def format_week(
     trend: WeightTrend | None = None,
 ) -> str:
     logged = week.logged_days
+    complete = week.complete_days
     if not logged and not week.workouts:
         return t("week.nothing", lang)
     weekdays = raw("week.weekdays", lang) or ["1", "2", "3", "4", "5", "6", "7"]
@@ -84,10 +100,12 @@ def format_week(
         label = f"{weekdays[day.weekday()]} {day.strftime('%d.%m')}"
         if totals.source == "none":
             lines.append(t("week.day_empty", lang, day=label))
+        elif not totals.is_complete(week.bmr):
+            lines.append(t("week.day_incomplete", lang, day=label, kcal=totals.kcal))
         else:
             lines.append(t("week.day", lang, day=label, kcal=totals.kcal, protein=totals.protein_g))
     lines.append("")
-    if logged:
+    if complete:
         lines.append(
             t(
                 "week.average",
@@ -96,13 +114,21 @@ def format_week(
                 protein=week.avg("protein_g"),
                 fat=week.avg("fat_g"),
                 carbs=week.avg("carbs_g"),
-                days=len(logged),
+                days=len(complete),
+                logged=len(logged),
             )
         )
         if target is not None:
             diff = week.avg("kcal") - target.kcal
             key = "week.vs_target_over" if diff > 0 else "week.vs_target_under"
             lines.append(t(key, lang, target=target.kcal, diff=abs(diff)))
+            lines.append(
+                t("week.fiber_target", lang, fiber=week.avg("fiber_g"), target=target.fiber_g)
+            )
+        else:
+            lines.append(t("week.fiber", lang, fiber=week.avg("fiber_g")))
+    elif logged:
+        lines.append(t("week.no_complete_days", lang, logged=len(logged)))
     if week.workouts:
         lines.append(t("week.workouts", lang, count=week.workouts, kcal=week.burned_kcal))
     trend_line = format_trend(trend, lang)
@@ -198,8 +224,21 @@ def format_profile(
                 goal=t(f"profile.goal_{target.goal}", lang),
             )
         )
-        if target.protein_g:
-            extra.append(t("profile.protein_target", lang, protein=target.protein_g))
+        if target.source == "observed":
+            extra.append(t("profile.target_observed", lang, kcal=target.maintenance_kcal))
+        if target.protein is not None:
+            extra.append(
+                t(
+                    "profile.protein_target",
+                    lang,
+                    protein=target.protein.target_g,
+                    min=target.protein.min_g,
+                    max=target.protein.max_g,
+                )
+            )
+        extra.append(t("profile.fiber_target", lang, fiber=target.fiber_g))
+        if target.special_condition:
+            extra.append(t("profile.special_note", lang))
     else:
         extra.append(t("today.no_target", lang))
     return text.rstrip("\n") + "\n" + "\n".join(extra)

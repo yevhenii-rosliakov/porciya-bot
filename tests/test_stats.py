@@ -91,7 +91,7 @@ async def test_burned_kcal_sums_workouts_unless_summary_has_its_own(db) -> None:
     assert without.burned_kcal == 200
     assert with_summary.burned_kcal == 650
     text = format_today("Оля", totals, "uk")
-    assert "Спалено: 500 ккал" in text and "чистими 1300 ккал" in text
+    assert "Спалено: 500 ккал" in text
 
 
 async def test_forget_user_deletes_everything(db) -> None:

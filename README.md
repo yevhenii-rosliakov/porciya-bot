@@ -22,7 +22,8 @@ and today's running total (`/today`).
    1. **classify** labels every image: food photo, macro screenshot of one meal, screenshot of
       the whole day's totals, workout screenshot, restaurant menu, or other.
    2. **extract** reads the numbers off any screenshot into strict JSON (kcal, protein, fat,
-      carbs, burned kcal for a day; or a workout's duration and burned kcal, confidence). If
+      carbs, alcohol and fibre when shown, burned exercise kcal for a day; or a workout's
+      duration and burned kcal, confidence). If
       the answer is invalid or below `EXTRACT_MIN_CONFIDENCE`, it is retried once on
       `MODEL_EXTRACT_FALLBACK`.
    3. Then one of:
@@ -35,20 +36,23 @@ and today's running total (`/today`).
         food. If extraction gave up, the reviewer reads the screenshot itself. A screenshot
         alone is reviewed and stored too (if its numbers can't be read, nothing is stored).
       - **summary** — only a whole-day screenshot. Saved as that day's **daily summary**,
-        which replaces the sum of meals (and, if it shows them, the burned kcal) for that
-        day, and the day gets roasted. If it's posted before `SUMMARY_CUTOFF_HOUR` (04:00),
+        which replaces the sum of meals (and, if it shows them, the burned kcal and fibre)
+        for that day, and the day gets roasted. If it's posted before `SUMMARY_CUTOFF_HOUR` (04:00),
         it counts for the previous day.
-      - **activity** — a workout screenshot (gym, cardio…). Saved as a workout; the burned
-        kcal count fully against the day's budget and are shown to later reviews and in
-        `/today`.
+      - **activity** — a workout screenshot (gym, cardio…). Saved as a workout; a share
+        of the burned kcal (`WORKOUT_EATBACK`, half by default) goes into the day's budget,
+        and both numbers are shown to later reviews and in `/today`.
       - **reply** — not food, or a menu alone (the reply suggests the best pick): a short
         reply. Nothing is saved.
    A meal can also be described in words with `/eat two eggs, buttered toast`: it goes
    straight to **review** with no images, and the description is the only input
    (stored with `macros_source = text`).
 3. The bot replies with the review (a score out of 10, what's wrong with the plate, what to
-   swap, the kcal), written by the model; the bot appends the protein/fat/carbs lines (or,
-   for a workout, the burned kcal).
+   swap, the kcal), written by the model; the bot appends the protein/fat/carbs lines, plus
+   alcohol when there is any (or, for a workout, the burned kcal). The reviewer also labels
+   the meal type (main meal, snack, drink, dessert): each is scored on its own scale, so
+   an apple isn't marked down for having no protein. Alcohol (7 kcal/g) and fibre are
+   stored per meal.
 4. A photo sent after the review but still inside the window (for example, the screenshot 20 s
    after the food) re-analyses the meal with all its images. The stored meal is replaced and
    the review is edited in place.
@@ -59,14 +63,32 @@ and today's running total (`/today`).
 
 ## Talking to the bot
 
-- **Targets.** With age, sex, height and weight the bot computes today's calorie target
-  itself: Mifflin-St Jeor BMR × an activity factor, −500 kcal to lose weight or +300 to
-  gain, plus the kcal burned in workouts logged today (on such a day the factor that leaves
-  training out is used, so training isn't counted twice). The two factors and the goal are
-  read by Claude (task `profile`) off `/activity` and `/about` whenever they change, and
-  for existing users once at startup. The same number goes to Claude with every review
-  and appears in `/today`, along with a protein target of 1.6 g/kg (counted on the weight
-  at BMI 27 for heavier people).
+- **Targets.** With age (18+), sex, height and weight the bot computes today's targets
+  itself, in `profile.py`, and sends the numbers to Claude with every review, so the
+  model never runs a formula of its own:
+  - **Maintenance** is Mifflin-St Jeor BMR × an activity factor. After four weeks of
+    logging it is learned from the data instead (`maintenance.py`): the average intake on
+    complete days minus the weight trend × 7700 kcal/kg, once there are at least 14
+    complete days and 4 weigh-ins spread over 14 days. `/today` and `/profile` say which
+    one is used.
+  - **Goal:** −20% of maintenance to lose (at most ~1% of body weight a week and
+    1000 kcal a day), +10% to gain (150–500 kcal), never below 1200 kcal for women and
+    1500 for men.
+  - **Workouts:** `WORKOUT_EATBACK` (default half) of the kcal burned in workouts logged
+    today, since trackers overstate them. On such a day the factor that leaves training
+    out is used, so training isn't counted twice; the same for a day-summary screenshot
+    with its own burned total.
+  - **Protein:** a range by goal (1.2–1.6 g/kg to maintain, 1.6 with regular training;
+    1.6–2.2 to lose or gain) and at least 1.2 g/kg from 65, counted on the weight at BMI
+    27 for heavier people. **Fibre:** 14 g per 1000 kcal, at least 25 g.
+  - **Special conditions:** pregnancy, breastfeeding, or a medical condition where a
+    doctor should set the diet. With one, the goal is always maintenance, there's no
+    protein upsell (no protein target at all for a medical condition) and `/today` asks
+    them to follow their doctor's targets.
+
+  The activity factors, goal and special condition are read by Claude (task `profile`)
+  off `/activity` and `/about` whenever they change, and for existing users once at
+  startup.
 - **Corrections.** A reply under the bot's review of *your own* meal goes to the `correct`
   task. If it gives facts ("it was half", "no oil", "it's 450 kcal"), the stored meal is
   recomputed (`macros_source = corrected`) and the reply shows the old and new kcal.
@@ -75,12 +97,13 @@ and today's running total (`/today`).
 - **Undo.** `/undo` as a reply to the bot's review (or to your own photo) deletes that meal
   or workout. Plain `/undo` deletes your latest entry in this chat from the last
   `UNDO_WINDOW_HOURS`.
-- **Profile.** Everyone can tell the bot their age (`/age`), sex (`/sex`), height
+- **Profile.** Everyone can tell the bot their age (`/age`, adults only: under 18 is
+  refused), sex (`/sex`), height
   (`/height`), daily activity (`/activity`), anything else about themselves (`/about`:
   goals, restrictions…) and weight (`/weight`). All of it goes to Claude with every review
   and chat reply, so the daily need and the roast fit the person. With age, sex, height and
-  weight the bot computes the BMR (Mifflin-St Jeor) itself; Claude applies the activity
-  factor. `/profile` shows what the bot knows.
+  weight the bot computes the BMR and the targets itself (see Targets). `/profile` shows
+  what the bot knows.
 - **Weight.** `/weight 102` saves a weigh-in and prints the change in kg and % since the
   previous one, and since the first one.
 - **Replies and mentions.** Reply to one of the bot's messages, or mention `@yourbot` in a
@@ -114,18 +137,18 @@ recent jokes to the model so it doesn't repeat itself.
 
 | Command | What it does |
 |---|---|
-| `/today` | Today's kcal and macros, kcal burned in workouts, the calorie target and what's left, protein vs its target |
-| `/week` | The last 7 days: kcal per day, averages vs the target, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
+| `/today` | Today's kcal and macros, kcal burned in workouts and how much of it went into the budget, the calorie target and what's left, protein and fibre vs their targets |
+| `/week` | The last 7 days: kcal per day (partly logged days marked), averages over complete days vs the target, fibre, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
 | `/eat …` | Log a meal described in words, no photo |
 | `/undo` | Delete a meal or workout (reply to its review), or your latest entry |
 | `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
 | `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before |
-| `/age 32` | Your age |
+| `/age 32` | Your age (18+) |
 | `/sex ч` / `/sex ж` | Your sex, for the BMR formula (`/sex -` clears it) |
 | `/height 180` | Your height in cm (`/height -` clears it) |
 | `/activity …` | Your daily activity, free text (`/activity -` clears it) |
 | `/about …` | Anything about yourself: goals, restrictions (`/about -` clears it) |
-| `/profile` | What the bot knows about you, your targets and weight trend |
+| `/profile` | What the bot knows about you, your targets (calories, protein range, fibre) and weight trend |
 | `/chatid` | Show the chat ID |
 | `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
 | `/help` | Help |
@@ -163,6 +186,7 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `DAILY_ANALYSIS_CAP` | `500` | paid analyses (meals + chat replies) for the whole bot per local day, a guard against runaway spend; `0` turns it off |
 | `UNDO_WINDOW_HOURS` | `24` | how far back plain `/undo` looks |
 | `SUMMARY_CUTOFF_HOUR` | `4` | |
+| `WORKOUT_EATBACK` | `0.5` | share (0–1) of workout kcal added to the day's calorie budget; trackers overstate burned calories |
 | `LOG_LEVEL` | `INFO` | JSON logs to stdout |
 | `HEALTH_PORT` | `8080` | `/healthz` (process alive), `/readyz` (DB reachable, polling started, `getMe` ok) |
 
@@ -298,6 +322,7 @@ src/porciya_bot/
   pipeline.py      download → analyze → store → reply
   chat.py          answers replies to the bot and @mentions
   profile.py       profile payload for Claude, BMR, daily targets, weight change and trend
+  maintenance.py   maintenance learned from logged intake and the weight trend
   profile_factors.py  activity factors and goal read off /activity and /about
   changelog.py     posts "what's new" once per release
   handlers/        photos.py, commands.py, chat.py

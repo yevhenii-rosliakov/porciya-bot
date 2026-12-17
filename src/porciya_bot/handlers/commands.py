@@ -24,9 +24,13 @@ from ..formatting import (
     format_weight,
 )
 from ..i18n import t
+from ..maintenance import observed_maintenance
 from ..meal_buffer import BufferedMeal
 from ..pipeline import MealPipeline
 from ..profile import (
+    Targets,
+    age_too_young,
+    bmr_kcal,
     clean_text,
     parse_age,
     parse_height,
@@ -68,6 +72,21 @@ def build_router(
             username=u.username,
         )
 
+    async def load_targets(
+        session, user: User, entries: list, burned_today: int = 0
+    ) -> Targets | None:
+        """Today's targets, on the observed maintenance when there's enough data."""
+        observed = await observed_maintenance(
+            session, user, entries, today(), settings.tz, settings.workout_eatback
+        )
+        return targets(
+            user,
+            entries[-1].kg if entries else None,
+            burned_today,
+            eatback=settings.workout_eatback,
+            observed_maintenance=observed,
+        )
+
     async def lang_for(message: Message) -> str:
         if message.from_user is None:
             return settings.default_language
@@ -89,8 +108,8 @@ def build_router(
             user = await ensure_user(session, message)
             totals = await stats.daily_totals(session, user.id, today(), settings.tz)
             entries = await repo.weights(session, user.id)
+            target = await load_targets(session, user, entries, totals.burned_kcal)
             await session.commit()
-        target = targets(user, entries[-1].kg if entries else None, totals.burned_kcal)
         await message.reply(format_today(user.first_name, totals, lang_of(user), target))
 
     @router.message(Command("week"))
@@ -99,11 +118,12 @@ def build_router(
             return
         async with db.session() as session:
             user = await ensure_user(session, message)
-            week = await stats.week_stats(session, user.id, today(), settings.tz)
             entries = await repo.weights(session, user.id)
+            bmr = bmr_kcal(user, entries[-1].kg if entries else None)
+            week = await stats.week_stats(session, user.id, today(), settings.tz, bmr=bmr)
+            # The target without workouts: the week's burned kcal are shown on their own line.
+            target = await load_targets(session, user, entries)
             await session.commit()
-        # The target without workouts: the week's burned kcal are shown on their own line.
-        target = targets(user, entries[-1].kg if entries else None)
         await message.reply(
             format_week(user.first_name, week, lang_of(user), target, weight_trend(entries))
         )
@@ -182,8 +202,8 @@ def build_router(
         async with db.session() as session:
             user = await ensure_user(session, message)
             entries = await repo.weights(session, user.id)
+            target = await load_targets(session, user, entries)
             await session.commit()
-        target = targets(user, entries[-1].kg if entries else None)
         await message.reply(
             format_profile(user, entries, lang_of(user), target, weight_trend(entries))
         )
@@ -212,7 +232,10 @@ def build_router(
         age = parse_age(command.args)
         lang = await lang_for(message)
         if age is None:
-            await message.reply(t("profile.age_usage", lang))
+            # A real age under 18 gets its own answer: the usage hint would read as "you
+            # typed it wrong".
+            key = "profile.age_adult_only" if age_too_young(command.args) else "profile.age_usage"
+            await message.reply(t(key, lang))
             return
         async with db.session() as session:
             user = await ensure_user(session, message)
