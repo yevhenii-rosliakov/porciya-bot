@@ -56,6 +56,8 @@ config:
   # /undo without a reply removes the last entry from at most this many hours ago.
   undoWindowHours: 24
   summaryCutoffHour: 4
+  # Share (0–1) of workout kcal added to the day's calorie budget (trackers overstate them).
+  workoutEatback: 0.5
   logLevel: INFO
 
 # Extra environment variables for the bot container.

@@ -36,5 +36,6 @@ data:
   DAILY_ANALYSIS_CAP: {{ .Values.config.dailyAnalysisCap | quote }}
   UNDO_WINDOW_HOURS: {{ .Values.config.undoWindowHours | quote }}
   SUMMARY_CUTOFF_HOUR: {{ .Values.config.summaryCutoffHour | quote }}
+  WORKOUT_EATBACK: {{ .Values.config.workoutEatback | quote }}
   LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   HEALTH_PORT: {{ .Values.healthPort | quote }}
