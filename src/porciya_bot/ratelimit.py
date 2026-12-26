@@ -2,21 +2,21 @@
 
 * per user and kind ("meal" or "chat"): at most ``per_hour`` in a sliding hour;
 * for the whole bot: at most ``daily_cap`` paid analyses (meals and chat replies together)
-  per local day, a guard against runaway API spend (0 turns it off).
+  per local calendar day, a guard against runaway API spend (0 turns it off).
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select
 
+from .clock import DayClock
 from .db.models import UsageEvent, utcnow
 from .db.repo import Database
-from .db.stats import day_bounds_utc
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,8 @@ class Quota:
         self.db = db
         self.per_hour = per_hour
         self.daily_cap = daily_cap
-        self.tz = tz or ZoneInfo("UTC")
+        # The cap is per calendar day: it guards the API bill, not anyone's meals.
+        self.calendar = DayClock(tz or ZoneInfo("UTC"))
         self._clock = clock
         self._pruned_on: datetime | None = None
 
@@ -62,8 +63,7 @@ class Quota:
             if (used or 0) >= self.per_hour:
                 return Verdict.USER_LIMIT
             if self.daily_cap:
-                today = now.replace(tzinfo=UTC).astimezone(self.tz).date()
-                start, end = day_bounds_utc(today, self.tz)
+                start, end = self.calendar.bounds(self.calendar.day_of(now))
                 total = await session.scalar(
                     select(func.count()).where(
                         UsageEvent.created_at >= start, UsageEvent.created_at < end

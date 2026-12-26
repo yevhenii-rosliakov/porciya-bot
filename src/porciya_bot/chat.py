@@ -6,7 +6,6 @@ import contextlib
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC
 
 from aiogram import Bot
 from aiogram.enums import ChatAction
@@ -123,11 +122,12 @@ class ChatResponder:
                 quoted = _text_of(target)
                 quoted_author = target.from_user.first_name or ""
 
-        now_local = utcnow().replace(tzinfo=UTC).astimezone(s.tz)
+        now = utcnow()
+        now_local, today = s.clock.local(now), s.clock.day_of(now)
         own_meal: Meal | None = None
         async with self.db.session() as session:
             user = await repo.get_user(session, u.id)
-            totals = await stats.daily_totals(session, u.id, now_local.date(), s.tz)
+            totals = await stats.daily_totals(session, u.id, today, s.clock)
             entries = await repo.weights(session, u.id)
             profile = profile_payload(
                 user,
@@ -135,7 +135,7 @@ class ChatResponder:
                 burned_today=totals.burned_kcal,
                 eatback=s.workout_eatback,
                 observed_maintenance=await observed_maintenance(
-                    session, user, entries, now_local.date(), s.tz, s.workout_eatback
+                    session, user, entries, today, s.clock, s.workout_eatback
                 ),
             )
             if bot_message and target is not None:

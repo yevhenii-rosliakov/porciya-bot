@@ -10,7 +10,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from aiogram import Bot
@@ -194,12 +194,6 @@ class MealPipeline:
         key = "errors.rate_limited" if kind == "meal" else "errors.chat_rate_limited"
         return t(key, lang, limit=self.settings.rate_limit_per_hour)
 
-    def summary_day(self, now_local: datetime) -> date:
-        day = now_local.date()
-        if now_local.hour < self.settings.summary_cutoff_hour:
-            day -= timedelta(days=1)
-        return day
-
     # ------------------------------------------------------------------ main entry
 
     async def process(self, meal: BufferedMeal) -> None:
@@ -243,7 +237,7 @@ class MealPipeline:
             return
 
         now_utc = utcnow()
-        now_local = now_utc.replace(tzinfo=UTC).astimezone(s.tz)
+        now_local, day = s.clock.local(now_utc), s.clock.day_of(now_utc)
         # A revision replaces whatever the earlier pass stored (a meal or a workout).
         replaced_id = prev.meal_id if prev else None
         replaced_activity_id = prev.activity_id if prev else None
@@ -260,8 +254,8 @@ class MealPipeline:
             before = await stats.daily_totals(
                 session,
                 user.id,
-                now_local.date(),
-                s.tz,
+                day,
+                s.clock,
                 exclude_meal_id=replaced_id,
                 exclude_activity_id=replaced_activity_id,
             )
@@ -273,7 +267,7 @@ class MealPipeline:
                 burned_today=before.burned_kcal,
                 eatback=s.workout_eatback,
                 observed_maintenance=await observed_maintenance(
-                    session, user, entries, now_local.date(), s.tz, s.workout_eatback
+                    session, user, entries, day, s.clock, s.workout_eatback
                 ),
             )
             previous = (
@@ -328,7 +322,7 @@ class MealPipeline:
         )
 
         try:
-            outcome = await self._analyze(images, ctx, now_local, lang, previous_meal)
+            outcome = await self._analyze(images, ctx, day, lang, previous_meal)
         except AnalyzerError as e:
             log.error("analysis failed", extra={"chat_id": chat_id, "err": str(e)})
             await self.send_html(chat_id, t("errors.api", lang), reply_to=reply_to)
@@ -442,7 +436,7 @@ class MealPipeline:
                 stored_meal_id = row.id
                 stored = (Meal, row.id)
             elif isinstance(review, DayReview) and outcome.macros is not None:
-                summary_day = self.summary_day(now_local)
+                summary_day = day
                 await repo.upsert_daily_summary(
                     session,
                     user_id=meal.user_id,
@@ -521,7 +515,7 @@ class MealPipeline:
         self,
         images: list[ImageData],
         ctx: MealContext,
-        now_local: datetime,
+        day: date,
         lang: str,
         previous_meal: dict[str, Any] | None = None,
     ) -> _Outcome:
@@ -531,13 +525,13 @@ class MealPipeline:
         if not images:
             ctx.previous_meal = previous_meal
             return _Outcome("meal", await self.analyzer.review([], ctx))
-        return await self._analyze_images(images, ctx, now_local, lang, previous_meal)
+        return await self._analyze_images(images, ctx, day, lang, previous_meal)
 
     async def _analyze_images(
         self,
         images: list[ImageData],
         ctx: MealContext,
-        now_local: datetime,
+        day: date,
         lang: str,
         previous_meal: dict[str, Any] | None,
     ) -> _Outcome:
@@ -555,7 +549,7 @@ class MealPipeline:
                 if role in ("day_screenshot", "other"):
                     log.info("image relabelled as meal screenshot", extra={"was": role})
                     roles[i] = "meal_screenshot"
-        outcome = await self._route(images, roles, ctx, now_local, lang, previous_meal)
+        outcome = await self._route(images, roles, ctx, day, lang, previous_meal)
         outcome.roles = [roles[i] for i in range(len(images))]
         return outcome
 
@@ -564,7 +558,7 @@ class MealPipeline:
         images: list[ImageData],
         roles: dict[int, str],
         ctx: MealContext,
-        now_local: datetime,
+        day: date,
         lang: str,
         previous_meal: dict[str, Any] | None,
     ) -> _Outcome:
@@ -604,7 +598,7 @@ class MealPipeline:
                 "fiber_g": macros.fiber_g,
                 "burned_kcal": macros.burned_kcal,
             }
-            ctx.summary_date = self.summary_day(now_local).isoformat()
+            ctx.summary_date = day.isoformat()
             result = await self.analyzer.summarize_day(day_screens, ctx)
             return _Outcome("daily_summary", result, macros, had_screenshot=True)
 

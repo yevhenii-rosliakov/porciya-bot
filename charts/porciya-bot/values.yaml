@@ -55,6 +55,8 @@ config:
   dailyAnalysisCap: 500
   # /undo without a reply removes the last entry from at most this many hours ago.
   undoWindowHours: 24
+  # The local hour a new day starts at, for everything (meals, workouts, day summaries,
+  # /today, /week, targets): before it, it's still the previous day.
   summaryCutoffHour: 4
   # Share (0–1) of workout kcal added to the day's calorie budget (trackers overstate them).
   workoutEatback: 0.5

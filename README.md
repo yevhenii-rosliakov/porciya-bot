@@ -40,8 +40,7 @@ and today's running total (`/today`).
       - **summary** — only a whole-day screenshot. Saved as that day's **daily summary**,
         which replaces the sum of the meals logged before it (and, if it shows them, the
         burned kcal and fibre), and the day gets roasted. Meals and workouts logged after it
-        on the same day are added on top. If it's posted before `SUMMARY_CUTOFF_HOUR` (04:00),
-        it counts for the previous day.
+        on the same day are added on top.
       - **activity** — a workout screenshot (gym, cardio…). Saved as a workout; a share
         of the burned kcal (`WORKOUT_EATBACK`, half by default) goes into the day's budget,
         and both numbers are shown to later reviews and in `/today`.
@@ -63,6 +62,9 @@ and today's running total (`/today`).
    reviewer together with the previous meal. If it is the same food resent with corrections
    (a fixed screenshot, an adjusted portion), the earlier meal is replaced instead of being
    counted twice, and the reply speaks to what changed.
+
+A day starts at 04:00 local time (`SUMMARY_CUTOFF_HOUR`), not at midnight: a snack at 00:30,
+or a day summary posted then, belongs to the evening before, and `/today` still shows that day.
 
 ## Talking to the bot
 
@@ -182,14 +184,14 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `ALLOWED_CHAT_IDS` | empty | comma-separated group IDs |
 | `ALLOW_PRIVATE` | `false` | |
 | `DB_PATH` | `/data/porciya.db` | |
-| `TIMEZONE` | `Europe/Warsaw` | sets day boundaries |
+| `TIMEZONE` | `Europe/Warsaw` | sets day boundaries, together with `SUMMARY_CUTOFF_HOUR` |
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
 | `MEAL_WINDOW_SECONDS` / `DEBOUNCE_SECONDS` | `60` / `5` | |
 | `RESEND_WINDOW_MINUTES` | `120` | a meal resent with corrections within this time replaces the earlier one instead of counting twice; `0` turns it off |
 | `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour (chat replies have their own budget of the same size). Kept in the DB, so a restart doesn't reset it |
-| `DAILY_ANALYSIS_CAP` | `500` | paid analyses (meals + chat replies) for the whole bot per local day, a guard against runaway spend; `0` turns it off |
+| `DAILY_ANALYSIS_CAP` | `500` | paid analyses (meals + chat replies) for the whole bot per local calendar day, a guard against runaway spend; `0` turns it off |
 | `UNDO_WINDOW_HOURS` | `24` | how far back plain `/undo` looks |
-| `SUMMARY_CUTOFF_HOUR` | `4` | |
+| `SUMMARY_CUTOFF_HOUR` | `4` | the local hour (0–12) a new day starts at, for everything: meals, workouts, day summaries, `/today`, `/week`, targets. At 00:30 it's still the evening before. (Only `DAILY_ANALYSIS_CAP` follows calendar days.) |
 | `WORKOUT_EATBACK` | `0.5` | share (0–1) of workout kcal added to the day's calorie budget; trackers overstate burned calories |
 | `LOG_LEVEL` | `INFO` | JSON logs to stdout |
 | `HEALTH_PORT` | `8080` | `/healthz` (process alive), `/readyz` (DB reachable, polling started, `getMe` ok) |
@@ -319,6 +321,7 @@ To restore: stop the bot and copy a backup file over `/data/porciya.db`. Delete 
 src/porciya_bot/
   main.py          wiring: settings, migrations, Claude, aiogram, health
   config.py        pydantic-settings
+  clock.py         when a day starts and ends
   i18n.py          t("key", **kwargs) over locales/*.yaml
   meal_buffer.py   groups photos into meals (albums, window, debounce, revisions)
   llm.py           per-task model routing, the API call, usage/latency logging

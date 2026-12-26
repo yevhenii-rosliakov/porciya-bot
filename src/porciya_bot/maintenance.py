@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, timedelta
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .clock import DayClock
 from .db import stats
 from .db.models import User, WeightEntry
 from .db.stats import DayTotals
@@ -79,7 +79,7 @@ async def observed_maintenance(
     user: User | None,
     entries: list[WeightEntry],
     today: date,
-    tz: ZoneInfo,
+    clock: DayClock,
     eatback: float = DEFAULT_WORKOUT_EATBACK,
 ) -> int | None:
     """``estimated_maintenance`` over the ``MAINTENANCE_WINDOW_DAYS`` days before today."""
@@ -89,8 +89,7 @@ async def observed_maintenance(
     if bmr is None:
         return None
     first = today - timedelta(days=MAINTENANCE_WINDOW_DAYS)
-    days = await stats.range_totals(session, user.id, first, today - timedelta(days=1), tz)
-    start_utc, _ = stats.day_bounds_utc(first, tz)
-    _, end_utc = stats.day_bounds_utc(today, tz)
-    window = [e for e in entries if start_utc <= e.recorded_at < end_utc]
+    days = await stats.range_totals(session, user.id, first, today - timedelta(days=1), clock)
+    _, end_utc = clock.bounds(today)
+    window = [e for e in entries if clock.start(first) <= e.recorded_at < end_utc]
     return estimated_maintenance([d for _, d in days], window, bmr=bmr, eatback=eatback)

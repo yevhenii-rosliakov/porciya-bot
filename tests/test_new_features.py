@@ -14,6 +14,7 @@ from sqlalchemy import select
 from porciya_bot.analyzer import Analyzer, Prompts
 from porciya_bot.backup import backup, verify_restore
 from porciya_bot.chat import ChatResponder
+from porciya_bot.clock import DayClock
 from porciya_bot.db import repo, stats
 from porciya_bot.db.models import Activity, Meal, User, WeightEntry
 from porciya_bot.formatting import format_profile, format_today, format_week, format_weight
@@ -38,7 +39,7 @@ from .fakes_anthropic import FakeClient, api_error, review_json, text_response
 from .helpers import add_meal, add_user
 from .test_chat import BOT, ME, msg
 
-TZ = ZoneInfo("Europe/Warsaw")
+CLOCK = DayClock(ZoneInfo("Europe/Warsaw"))
 
 
 def make(fake_bot, db, settings, responses):
@@ -449,7 +450,7 @@ async def test_week_stats_and_photo_gap(db) -> None:
         await add_meal(s, 1, datetime(2026, 12, 12, 18, 0), 500)
         await add_meal(s, 1, datetime(2026, 12, 1, 12, 0), 9999)  # outside the week
         await s.commit()
-        week = await stats.week_stats(s, 1, date(2026, 12, 12), TZ)
+        week = await stats.week_stats(s, 1, date(2026, 12, 12), CLOCK)
     assert week.days[0][0] == date(2026, 12, 6)
     assert len(week.logged_days) == 2 and week.avg("kcal") == 1750
     assert (week.checked_meals, week.photo_gap_pct) == (1, 30)

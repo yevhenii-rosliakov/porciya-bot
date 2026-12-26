@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from aiogram import Router
@@ -51,8 +51,10 @@ def build_router(
 ) -> Router:
     router = Router(name="commands")
 
-    def today():
-        return utcnow().replace(tzinfo=UTC).astimezone(settings.tz).date()
+    clock = settings.clock
+
+    def today() -> date:
+        return clock.day_of(utcnow())
 
     def lang_of(user: User | None) -> str:
         return (user.language if user else None) or settings.default_language
@@ -78,7 +80,7 @@ def build_router(
     ) -> Targets | None:
         """Today's targets, on the observed maintenance when there's enough data."""
         observed = await observed_maintenance(
-            session, user, entries, today(), settings.tz, settings.workout_eatback
+            session, user, entries, today(), clock, settings.workout_eatback
         )
         return targets(
             user,
@@ -107,7 +109,7 @@ def build_router(
             return
         async with db.session() as session:
             user = await ensure_user(session, message)
-            totals = await stats.daily_totals(session, user.id, today(), settings.tz)
+            totals = await stats.daily_totals(session, user.id, today(), clock)
             entries = await repo.weights(session, user.id)
             target = await load_targets(session, user, entries, totals.burned_kcal)
             await session.commit()
@@ -121,7 +123,7 @@ def build_router(
             user = await ensure_user(session, message)
             entries = await repo.weights(session, user.id)
             bmr = bmr_kcal(user, entries[-1].kg if entries else None)
-            week = await stats.week_stats(session, user.id, today(), settings.tz, bmr=bmr)
+            week = await stats.week_stats(session, user.id, today(), clock, bmr=bmr)
             # The target without workouts: the week's burned kcal are shown on their own line.
             target = await load_targets(session, user, entries)
             await session.commit()
@@ -314,7 +316,7 @@ def build_router(
         async with db.session() as session:
             user = await ensure_user(session, message)
             # One weigh-in a day: a second one is a typo being fixed.
-            start, end = stats.day_bounds_utc(today(), settings.tz)
+            start, end = clock.bounds(clock.day_of(now))
             same_day = [
                 e for e in await repo.weights(session, user.id) if start <= e.recorded_at < end
             ]
@@ -326,11 +328,7 @@ def build_router(
         replaced_kg = same_day[-1].kg if same_day else None
         change = weight_change(entries)
         assert change is not None
-        prev_date = (
-            entries[-2].recorded_at.replace(tzinfo=UTC).astimezone(settings.tz).date()
-            if len(entries) >= 2
-            else None
-        )
+        prev_date = clock.day_of(entries[-2].recorded_at) if len(entries) >= 2 else None
         await message.reply(
             format_weight(change, prev_date, lang, weight_trend(entries), replaced_kg)
         )
@@ -345,7 +343,7 @@ def build_router(
         if not entries:
             await message.reply(t("weight.nothing", lang))
             return
-        day = stats.local_date(entries[-1].recorded_at, settings.tz).strftime("%d.%m")
+        day = clock.day_of(entries[-1].recorded_at).strftime("%d.%m")
         await message.reply(t("weight.deleted", lang, kg=fmt_kg(entries[-1].kg), date=day))
 
     return router

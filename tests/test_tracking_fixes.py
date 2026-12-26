@@ -14,10 +14,12 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
+from porciya_bot.clock import DayClock
 from porciya_bot.db import repo, stats
 from porciya_bot.db.models import Activity, DailySummary, Meal, utcnow
 from porciya_bot.formatting import format_today
 from porciya_bot.handlers.commands import build_router
+from porciya_bot.maintenance import observed_maintenance
 from porciya_bot.migrate import upgrade_to_head
 
 from .conftest import ROOT
@@ -26,7 +28,7 @@ from .helpers import add_meal, add_user
 from .test_new_features import text_meal
 from .test_pipeline import count, make_pipeline, meal
 
-TZ = ZoneInfo("Europe/Warsaw")
+CLOCK = DayClock(ZoneInfo("Europe/Warsaw"))
 DAY = date(2026, 12, 2)
 
 
@@ -104,9 +106,9 @@ async def test_entries_after_the_summary_are_added_on_top(db) -> None:
         late.fiber_g, late.alcohol_g = 5, 12
         await repo.add_activity(s, workout(200, at(20)))
         await s.commit()
-        day = await stats.daily_totals(s, 1, DAY, TZ)
-        ranged = dict(await stats.range_totals(s, 1, date(2026, 12, 1), DAY, TZ))[DAY]
-        without = await stats.daily_totals(s, 1, DAY, TZ, exclude_meal_id=late.id)
+        day = await stats.daily_totals(s, 1, DAY, CLOCK)
+        ranged = dict(await stats.range_totals(s, 1, date(2026, 12, 1), DAY, CLOCK))[DAY]
+        without = await stats.daily_totals(s, 1, DAY, CLOCK, exclude_meal_id=late.id)
     assert (day.kcal, day.protein_g, day.fat_g, day.carbs_g) == (2400, 100, 80, 250)
     assert (day.fiber_g, day.alcohol_g, day.burned_kcal) == (25, 12, 550)
     assert (day.source, day.meals, day.after_summary) == ("summary", 2, 2)
@@ -126,7 +128,7 @@ async def test_summary_without_fibre_or_burned_keeps_the_entries_sum(db) -> None
         late.fiber_g = 5
         await repo.add_activity(s, workout(200, at(20)))
         await s.commit()
-        day = await stats.daily_totals(s, 1, DAY, TZ)
+        day = await stats.daily_totals(s, 1, DAY, CLOCK)
     # Each entry counted once, not twice.
     assert (day.kcal, day.fiber_g, day.burned_kcal) == (2400, 12, 500)
 
@@ -139,7 +141,7 @@ async def test_summary_without_a_timestamp_overrides_everything(db) -> None:
         await add_meal(s, 1, at(19), 400)
         await repo.add_activity(s, workout(200, at(20)))
         await s.commit()
-        day = await stats.daily_totals(s, 1, DAY, TZ)
+        day = await stats.daily_totals(s, 1, DAY, CLOCK)
     assert (day.kcal, day.burned_kcal, day.after_summary) == (2000, 350, 0)
 
 
@@ -150,7 +152,7 @@ async def test_a_new_summary_absorbs_what_was_logged_before_it(db) -> None:
         await add_meal(s, 1, at(14), 400)
         await add_summary(s, recorded_at=at(17), kcal=1400)
         await s.commit()
-        assert (await stats.daily_totals(s, 1, DAY, TZ)).kcal == 1400
+        assert (await stats.daily_totals(s, 1, DAY, CLOCK)).kcal == 1400
 
 
 async def test_meal_after_a_posted_summary_shows_in_today(
@@ -173,7 +175,7 @@ async def test_meal_after_a_posted_summary_shows_in_today(
     await p.process(text_meal())
     async with db.session() as s:
         assert (await s.execute(select(DailySummary))).scalar_one().recorded_at == at(15)
-        assert (await stats.daily_totals(s, 7, DAY, TZ)).kcal == 2100
+        assert (await stats.daily_totals(s, 7, DAY, CLOCK)).kcal == 2100
 
 
 def test_migration_0007_applies_to_a_database_at_0006(tmp_path) -> None:
@@ -244,6 +246,86 @@ async def test_weight_dash_deletes_the_latest(db, commands) -> None:
         assert len(await repo.weights(s, 8)) == 1
     await commands.run("weight", " - ")
     assert "Нема зважувань" in await commands.run("weight", "-")
+
+
+# --- A4. the day starts at SUMMARY_CUTOFF_HOUR -------------------------------------------
+
+LATE = DayClock(ZoneInfo("Europe/Warsaw"), 4)
+
+
+def test_day_clock_bounds_and_membership_agree() -> None:
+    assert LATE.bounds(DAY) == (at(3), at(3, day=3))
+    assert LATE.day_of(at(23, 30)) == DAY  # 00:30 on Dec 3
+    assert LATE.day_of(at(2, 59, day=3)) == DAY
+    assert LATE.day_of(at(3, day=3)) == date(2026, 12, 3)
+    # Around both DST switches every moment is in exactly the day whose bounds hold it.
+    for start_hour in (0, 2, 3, 4):
+        clock = DayClock(ZoneInfo("Europe/Warsaw"), start_hour)
+        for switch in (datetime(2026, 3, 28, 12), datetime(2026, 10, 24, 12)):
+            for quarter in range(48 * 4):
+                moment = switch + timedelta(minutes=15 * quarter)
+                start, end = clock.bounds(clock.day_of(moment))
+                assert start <= moment < end
+
+
+async def test_late_night_meal_counts_for_the_evening(
+    db, settings, fake_bot, commands, monkeypatch
+) -> None:
+    p, client = make_pipeline(fake_bot, db, settings, [text_response(review_json(kcal=300))])
+    async with db.session() as s:
+        await add_user(s, 7)
+        await add_meal(s, 7, at(18), 700)
+        await repo.add_activity(s, workout(200, at(23, 10), uid=7))  # 00:10 local
+        await s.commit()
+    half_past_midnight = at(23, 30)
+    monkeypatch.setattr("porciya_bot.pipeline.utcnow", lambda: half_past_midnight)
+    await p.process(text_meal())
+    # The reviewer saw the evening's totals, not an empty new day.
+    assert '"kcal": 700' in client.messages.calls[0]["messages"][0]["content"][-1]["text"]
+    monkeypatch.setattr("porciya_bot.handlers.commands.utcnow", lambda: half_past_midnight)
+    today = await commands.run("today")
+    assert "1000 ккал" in today and "Спалено: 200" in today
+    assert "Ср 02.12 — 1000 ккал" in await commands.run("week")
+    monkeypatch.setattr("porciya_bot.handlers.commands.utcnow", lambda: at(9, day=3))
+    assert "нічого не записано" in await commands.run("today")
+    async with db.session() as s:
+        ranged = dict(await stats.range_totals(s, 7, DAY, date(2026, 12, 3), LATE))
+    assert (ranged[DAY].kcal, ranged[date(2026, 12, 3)].kcal) == (1000, 0)
+
+
+async def test_meal_after_a_midnight_summary_is_added_to_the_same_day(db) -> None:
+    async with db.session() as s:
+        await add_user(s, 1)
+        await add_summary(s, recorded_at=at(23, 10))  # 00:10, counted for Dec 2
+        await add_meal(s, 1, at(23, 50), 250)
+        await s.commit()
+        assert (await stats.daily_totals(s, 1, DAY, LATE)).kcal == 2250
+
+
+async def test_weigh_in_after_midnight_replaces_the_evenings(db, commands, monkeypatch) -> None:
+    monkeypatch.setattr("porciya_bot.handlers.commands.utcnow", lambda: at(21))
+    await commands.run("weight", "80")
+    monkeypatch.setattr("porciya_bot.handlers.commands.utcnow", lambda: at(23, 30))
+    assert "було 80 кг" in await commands.run("weight", "81")
+
+
+async def test_maintenance_window_uses_the_logical_day(db) -> None:
+    """14 days whose second meal is always at 01:00: complete only with a 04:00 start."""
+    today = date(2026, 12, 17)
+    async with db.session() as s:
+        u = await add_user(s, 1)
+        u.age, u.height_cm, u.sex = 30, 180, "male"
+        for back in range(1, 15):
+            evening = datetime(2026, 12, 17, 18) - timedelta(days=back)
+            await add_meal(s, 1, evening, 1250)
+            await add_meal(s, 1, evening + timedelta(hours=6), 1250)
+        for back in (28, 20, 12, 5):
+            await repo.add_weight(s, 1, 90, recorded_at=at(7, day=17) - timedelta(days=back))
+        await s.commit()
+        entries = await repo.weights(s, 1)
+        assert await observed_maintenance(s, u, entries, today, LATE) == 2500
+        # From midnight the first of those days has one meal: 13 complete days, too few.
+        assert await observed_maintenance(s, u, entries, today, CLOCK) is None
 
 
 # --- A2. undoing a day summary -----------------------------------------------------------

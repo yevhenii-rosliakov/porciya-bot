@@ -23,6 +23,7 @@ from porciya_bot.analyzer import (
     MealCorrection,
     Prompts,
 )
+from porciya_bot.clock import DayClock
 from porciya_bot.db import repo, stats
 from porciya_bot.db.models import DailySummary, Meal, User, WeightEntry
 from porciya_bot.formatting import format_profile, format_today, format_week
@@ -49,7 +50,7 @@ from .fakes_anthropic import FakeClient, classify_json, extract_json, review_jso
 from .helpers import add_meal, add_user
 from .test_pipeline import make_pipeline, meal
 
-TZ = ZoneInfo("Europe/Warsaw")
+CLOCK = DayClock(ZoneInfo("Europe/Warsaw"))
 
 
 def user(**kw) -> User:
@@ -300,12 +301,12 @@ async def test_totals_include_alcohol_and_fibre(db) -> None:
         b = await add_meal(s, 1, datetime(2026, 12, 2, 19, 0), 300)
         b.fiber_g, b.alcohol_g = 1, 25
         await s.commit()
-        totals = await stats.daily_totals(s, 1, date(2026, 12, 2), TZ)
+        totals = await stats.daily_totals(s, 1, date(2026, 12, 2), CLOCK)
         # A summary without fibre keeps the meals' fibre; with fibre it replaces it.
         await repo.upsert_daily_summary(
             s, user_id=1, day=date(2026, 12, 2), kcal=2000, protein_g=1, fat_g=1, carbs_g=1
         )
-        kept = await stats.daily_totals(s, 1, date(2026, 12, 2), TZ)
+        kept = await stats.daily_totals(s, 1, date(2026, 12, 2), CLOCK)
         await repo.upsert_daily_summary(
             s,
             user_id=1,
@@ -316,7 +317,7 @@ async def test_totals_include_alcohol_and_fibre(db) -> None:
             carbs_g=1,
             fiber_g=30,
         )
-        replaced = await stats.daily_totals(s, 1, date(2026, 12, 2), TZ)
+        replaced = await stats.daily_totals(s, 1, date(2026, 12, 2), CLOCK)
     assert (totals.fiber_g, totals.alcohol_g) == (9, 25)
     assert (kept.fiber_g, kept.alcohol_g) == (9, 25)
     assert replaced.fiber_g == 30
@@ -343,7 +344,7 @@ async def test_week_averages_complete_days_only(db) -> None:
             m.fiber_g = 10
         await add_meal(s, 1, datetime(2026, 12, 9, 12, 0), 420)  # one snack, incomplete
         await s.commit()
-        week = await stats.week_stats(s, 1, date(2026, 12, 12), TZ, bmr=1800)
+        week = await stats.week_stats(s, 1, date(2026, 12, 12), CLOCK, bmr=1800)
     assert len(week.logged_days) == 2 and len(week.complete_days) == 1
     assert (week.avg("kcal"), week.avg("fiber_g")) == (2100, 30)
     out = format_week("Оля", week, "uk")
@@ -411,7 +412,7 @@ async def test_observed_maintenance_feeds_the_target(db) -> None:
             s.add(WeightEntry(user_id=1, kg=90 - i * 0.15, recorded_at=at))
         await s.commit()
         entries = await repo.weights(s, 1)
-        observed = await observed_maintenance(s, u, entries, today, TZ)
+        observed = await observed_maintenance(s, u, entries, today, CLOCK)
     assert observed is not None and 2700 < observed < 2800
     t = targets(u, entries[-1].kg, observed_maintenance=observed)
     assert t is not None and t.source == "observed" and t.maintenance_kcal == observed

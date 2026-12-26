@@ -2,6 +2,7 @@
 
 Data volumes are tiny (a group of friends), so we fetch a day's rows and aggregate in
 Python. That keeps "local day" logic correct for any timezone without SQL date tricks.
+When a day starts is up to the ``DayClock`` (see clock.py).
 
 Rule: if a user posted a daily summary screenshot for a day, it replaces the sum of the
 meals logged before it; meals and workouts logged after it are added on top. Calories
@@ -17,34 +18,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, timedelta
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..clock import DayClock
 from . import repo
 from .models import Activity, DailySummary, Meal
-
-# --- time helpers --------------------------------------------------------------------------
-
-
-def to_utc_naive(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt
-    return dt.astimezone(UTC).replace(tzinfo=None)
-
-
-def local_date(dt_utc_naive: datetime, tz: ZoneInfo) -> date:
-    return dt_utc_naive.replace(tzinfo=UTC).astimezone(tz).date()
-
-
-def day_bounds_utc(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
-    """[start, end) of a local day, as naive UTC datetimes (handles DST)."""
-    start = datetime.combine(day, time.min, tzinfo=tz)
-    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
-    return to_utc_naive(start), to_utc_naive(end)
-
 
 # A day without a summary screenshot counts as complete with at least this many meals...
 MIN_MEALS_FOR_COMPLETE_DAY = 2
@@ -136,12 +117,12 @@ async def daily_totals(
     session: AsyncSession,
     user_id: int,
     day: date,
-    tz: ZoneInfo,
+    clock: DayClock,
     *,
     exclude_meal_id: int | None = None,
     exclude_activity_id: int | None = None,
 ) -> DayTotals:
-    start_utc, end_utc = day_bounds_utc(day, tz)
+    start_utc, end_utc = clock.bounds(day)
     meals = await repo.meals_between(session, start_utc, end_utc, user_id=user_id)
     workouts = await repo.activities_between(session, start_utc, end_utc, user_id=user_id)
     return DayTotals.of(
@@ -152,19 +133,19 @@ async def daily_totals(
 
 
 async def range_totals(
-    session: AsyncSession, user_id: int, first: date, last: date, tz: ZoneInfo
+    session: AsyncSession, user_id: int, first: date, last: date, clock: DayClock
 ) -> list[tuple[date, DayTotals]]:
     """Totals for every local day ``first``..``last`` (inclusive), oldest first, in three
     queries instead of three per day."""
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     meals: dict[date, list[Meal]] = {d: [] for d in days}
     workouts: dict[date, list[Activity]] = {d: [] for d in days}
-    start_utc, _ = day_bounds_utc(first, tz)
-    _, end_utc = day_bounds_utc(last, tz)
+    start_utc = clock.start(first)
+    _, end_utc = clock.bounds(last)
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
-        meals[local_date(m.eaten_at, tz)].append(m)
+        meals[clock.day_of(m.eaten_at)].append(m)
     for a in await repo.activities_between(session, start_utc, end_utc, user_id=user_id):
-        workouts[local_date(a.done_at, tz)].append(a)
+        workouts[clock.day_of(a.done_at)].append(a)
     summaries = {s.date: s for s in await repo.summaries_between(session, user_id, first, last)}
     return [(d, DayTotals.of(meals[d], workouts[d], summaries.get(d))) for d in days]
 
@@ -218,15 +199,15 @@ async def week_stats(
     session: AsyncSession,
     user_id: int,
     today: date,
-    tz: ZoneInfo,
+    clock: DayClock,
     days: int = 7,
     *,
     bmr: int | None = None,
 ) -> WeekStats:
     first = today - timedelta(days=days - 1)
-    week = WeekStats(days=await range_totals(session, user_id, first, today, tz), bmr=bmr)
-    start_utc, _ = day_bounds_utc(first, tz)
-    _, end_utc = day_bounds_utc(today, tz)
+    week = WeekStats(days=await range_totals(session, user_id, first, today, clock), bmr=bmr)
+    start_utc = clock.start(first)
+    _, end_utc = clock.bounds(today)
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
         if m.macros_source == "screenshot" and m.estimated_kcal:
             week.checked_meals += 1

@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from .clock import DayClock
+
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
@@ -78,7 +80,8 @@ class Settings(BaseSettings):
     # /undo without a reply removes the user's last entry from at most this many hours ago.
     undo_window_hours: int = Field(default=24, ge=1)
     joke_history_size: int = Field(default=10, ge=0)
-    # A daily summary posted before this local hour counts for the previous day.
+    # The local hour a new day starts at, for everything (meals, workouts, /today, /week,
+    # targets, day summaries): before it, it's still yesterday. The name is historical.
     summary_cutoff_hour: int = Field(default=4, ge=0, le=12)
     # Share of workout kcal added to the day's calorie budget. Watches and apps overstate
     # burned calories by 30–90%, so by default only half is eaten back.
@@ -115,6 +118,10 @@ class Settings(BaseSettings):
     @cached_property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    @cached_property
+    def clock(self) -> DayClock:
+        return DayClock(self.tz, self.summary_cutoff_hour)
 
     @property
     def db_url(self) -> str:
