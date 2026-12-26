@@ -146,6 +146,7 @@ recent jokes to the model so it doesn't repeat itself.
 |---|---|
 | `/today` | Today's kcal and macros, kcal burned in workouts and how much of it went into the budget, the calorie target and what's left, protein and fibre vs their targets |
 | `/week` | The last 7 days: kcal per day (partly logged days marked), averages over complete days vs the target, fibre, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
+| `/top` | The last 7 days for everyone who logged in this chat: complete days, days with the protein target hit, average meal score, junk meals, workouts. The numbers are each person's own, as in their `/week`; nobody's weight is shown |
 | `/eat …` | Log a meal described in words, no photo |
 | `/undo` | Delete a meal, workout or day summary (reply to its review), or your latest entry |
 | `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
@@ -332,6 +333,7 @@ src/porciya_bot/
   pipeline.py      download → analyze → store → reply
   chat.py          answers replies to the bot and @mentions
   profile.py       profile payload for Claude, BMR, daily targets, weight change and trend
+  leaderboard.py   the group's last 7 days, for /top
   maintenance.py   maintenance learned from logged intake and the weight trend
   profile_factors.py  activity factors and goal read off /activity and /about
   changelog.py     posts "what's new" once per release

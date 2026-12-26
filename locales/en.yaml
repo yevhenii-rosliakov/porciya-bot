@@ -32,6 +32,7 @@ help:
     <b>Commands:</b>
     /today — what you ate today and what's left
     /week — your week
+    /top — how everyone in this chat did over 7 days (no weights)
     /lang uk or /lang en — language
     /chatid — this chat's ID
     /forgetme — delete all my data
@@ -73,6 +74,12 @@ week:
   photo_gap_less: "📸 The photos show {pct}% less food than you logged (meals: {meals}). Playing it safe?"
   photo_gap_ok: "📸 What you log matches the photos (meals: {meals}) 👌"
 
+top:
+  nothing: "📭 Nobody logged anything here in the last 7 days. Everyone on a diet, or everyone hiding? 👀"
+  header: "🏆 <b>How everyone did: the last 7 days</b>"
+  row: "{place} <b>{name}</b>\n📅 {complete} · 🥩 {protein} · ⭐ {score} · 🍟 {junk} · 🏋️ {workouts}"
+  legend: "<i>📅 complete days · 🥩 days with enough protein · ⭐ average meal score · 🍟 junk meals · 🏋️ workouts</i>"
+
 eat:
   usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>"
 
@@ -91,6 +98,7 @@ commands:
   help: "Help"
   today: "What I ate today"
   week: "My week"
+  top: "How everyone did this week"
   eat: "Log food without a photo: /eat …"
   undo: "Remove my last entry"
   weight: "Log weight: /weight 102"

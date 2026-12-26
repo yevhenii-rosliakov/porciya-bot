@@ -21,10 +21,12 @@ from ..formatting import (
     fmt_kg,
     format_profile,
     format_today,
+    format_top,
     format_week,
     format_weight,
 )
 from ..i18n import t
+from ..leaderboard import leaderboard
 from ..maintenance import observed_maintenance
 from ..meal_buffer import BufferedMeal
 from ..pipeline import MealPipeline
@@ -130,6 +132,12 @@ def build_router(
         await message.reply(
             format_week(user.first_name, week, lang_of(user), target, weight_trend(entries))
         )
+
+    @router.message(Command("top"))
+    async def cmd_top(message: Message) -> None:
+        async with db.session() as session:
+            standings = await leaderboard(session, message.chat.id, utcnow(), settings)
+        await message.reply(format_top(standings, await lang_for(message)))
 
     @router.message(Command("forgetme"))
     async def cmd_forgetme(message: Message, command: CommandObject) -> None:

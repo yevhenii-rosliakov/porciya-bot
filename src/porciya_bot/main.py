@@ -41,6 +41,7 @@ BOT_COMMANDS = [
     "help",
     "today",
     "week",
+    "top",
     "eat",
     "undo",
     "weight",

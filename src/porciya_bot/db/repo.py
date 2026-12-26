@@ -214,6 +214,27 @@ async def latest_entry(
     return max(found, key=lambda f: f[0])[1] if found else None
 
 
+async def logged_in_chat(
+    session: AsyncSession, chat_id: int, since_utc: datetime
+) -> dict[int, datetime]:
+    """Everyone with a meal, workout or day summary in this chat since ``since_utc``, by
+    user id, with the time of their newest one."""
+    newest: dict[int, datetime] = {}
+    for model, moment in (
+        (Meal, Meal.eaten_at),
+        (Activity, Activity.done_at),
+        (DailySummary, DailySummary.recorded_at),
+    ):
+        rows = await session.execute(
+            select(model.user_id, func.max(moment))
+            .where(model.chat_id == chat_id, moment >= since_utc)
+            .group_by(model.user_id)
+        )
+        for user_id, at in rows:
+            newest[user_id] = max(at, newest.get(user_id, at))
+    return newest
+
+
 # --- activities ----------------------------------------------------------------------------
 
 

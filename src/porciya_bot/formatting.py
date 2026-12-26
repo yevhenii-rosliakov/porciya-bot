@@ -8,6 +8,7 @@ from datetime import date
 from .db.models import User, WeightEntry
 from .db.stats import DayTotals, WeekStats
 from .i18n import raw, t
+from .leaderboard import Standing
 from .profile import Targets, WeightChange, WeightTrend
 
 
@@ -144,6 +145,28 @@ def format_week(
     elif gap is not None:
         lines.append(t("week.photo_gap_ok", lang, meals=week.checked_meals))
     return "\n".join(lines)
+
+
+def format_top(standings: list[Standing], lang: str) -> str:
+    if not standings:
+        return t("top.nothing", lang)
+    medals = ["🥇", "🥈", "🥉"]
+    lines = [t("top.header", lang), ""]
+    for i, s in enumerate(standings):
+        lines.append(
+            t(
+                "top.row",
+                lang,
+                place=medals[i] if i < len(medals) else f"{i + 1}.",
+                name=esc(s.name),
+                complete=s.complete_days,
+                protein="—" if s.protein_days is None else s.protein_days,
+                score="—" if s.avg_score is None else s.avg_score,
+                junk=s.junk_meals,
+                workouts=s.workouts,
+            )
+        )
+    return "\n".join([*lines, "", t("top.legend", lang)])
 
 
 def fmt_kg(kg: float) -> str:

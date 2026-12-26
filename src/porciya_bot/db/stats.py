@@ -17,7 +17,7 @@ use only complete days (see ``DayTotals.is_complete``).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Literal
 
@@ -164,6 +164,13 @@ class WeekStats:
     checked_meals: int = 0
     checked_logged_kcal: int = 0
     checked_estimated_kcal: int = 0
+    # The health score of every meal, and how many of them were junk.
+    scores: list[int] = field(default_factory=list)
+    junk_meals: int = 0
+
+    @property
+    def avg_score(self) -> float | None:
+        return round(sum(self.scores) / len(self.scores), 1) if self.scores else None
 
     @property
     def logged_days(self) -> list[DayTotals]:
@@ -209,6 +216,8 @@ async def week_stats(
     start_utc = clock.start(first)
     _, end_utc = clock.bounds(today)
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
+        week.scores.append(m.health_score)
+        week.junk_meals += m.is_junk
         if m.macros_source == "screenshot" and m.estimated_kcal:
             week.checked_meals += 1
             week.checked_logged_kcal += m.kcal
