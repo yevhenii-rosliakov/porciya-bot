@@ -108,7 +108,8 @@ and today's running total (`/today`).
   weight the bot computes the BMR and the targets itself (see Targets). `/profile` shows
   what the bot knows.
 - **Weight.** `/weight 102` saves a weigh-in and prints the change in kg and % since the
-  previous one, and since the first one.
+  previous one, and since the first one. There is one weigh-in a day: a second `/weight` on
+  the same day replaces the first. `/weight -` deletes the latest weigh-in.
 - **Replies and mentions.** Reply to one of the bot's messages, or mention `@yourbot` in a
   message, and Claude answers it (prompt: [`prompts/chat.md`](prompts/chat.md)). If the
   mention is itself a reply to a friend's message, that message is passed along too. Replies
@@ -145,7 +146,7 @@ recent jokes to the model so it doesn't repeat itself.
 | `/eat …` | Log a meal described in words, no photo |
 | `/undo` | Delete a meal, workout or day summary (reply to its review), or your latest entry |
 | `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
-| `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before |
+| `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before. Again on the same day replaces it; `/weight -` deletes the latest |
 | `/age 32` | Your age (18+) |
 | `/sex ч` / `/sex ж` | Your sex, for the BMR formula (`/sex -` clears it) |
 | `/height 180` | Your height in cm (`/height -` clears it) |

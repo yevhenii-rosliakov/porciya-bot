@@ -200,6 +200,52 @@ def test_migration_0007_applies_to_a_database_at_0006(tmp_path) -> None:
     conn.close()
 
 
+# --- A3. mistyped weigh-ins --------------------------------------------------------------
+
+
+async def test_second_weight_on_the_same_day_replaces_the_first(db, commands, monkeypatch) -> None:
+    async def weigh(kg: str, now: datetime) -> str:
+        monkeypatch.setattr("porciya_bot.handlers.commands.utcnow", lambda: now)
+        return await commands.run("weight", kg)
+
+    assert "Замінив" not in await weigh("90", at(7, day=1))
+    first = await weigh("809", at(7))
+    assert "Напиши вагу" in first  # not a plausible weight, nothing saved
+    await weigh("80.9", at(7))
+    fixed = await weigh("89", at(8))
+    assert "було 80.9 кг" in fixed and "<b>89 кг</b>" in fixed
+    # Compared with yesterday, not with the typo.
+    assert "90 кг, 01.12" in fixed
+    async with db.session() as s:
+        assert [(e.kg, e.recorded_at) for e in await repo.weights(s, 7)] == [
+            (90.0, at(7, day=1)),
+            (89.0, at(8)),
+        ]
+
+
+async def test_replacing_the_very_first_weight_says_so(commands) -> None:
+    await commands.run("weight", "809.5")
+    await commands.run("weight", "80")
+    reply = await commands.run("weight", "90")
+    assert "Тепер буде з чим порівнювати" in reply and "було 80 кг" in reply
+
+
+async def test_weight_dash_deletes_the_latest(db, commands) -> None:
+    async with db.session() as s:
+        await add_user(s, 7)
+        await add_user(s, 8)
+        await repo.add_weight(s, 7, 90.0, recorded_at=at(7, day=1))
+        await repo.add_weight(s, 7, 69.0, recorded_at=at(7))
+        await repo.add_weight(s, 8, 70.0, recorded_at=at(9))  # someone else's
+        await s.commit()
+    assert "69 кг за 02.12" in await commands.run("weight", "-")
+    async with db.session() as s:
+        assert [e.kg for e in await repo.weights(s, 7)] == [90.0]
+        assert len(await repo.weights(s, 8)) == 1
+    await commands.run("weight", " - ")
+    assert "Нема зважувань" in await commands.run("weight", "-")
+
+
 # --- A2. undoing a day summary -----------------------------------------------------------
 
 

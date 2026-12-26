@@ -323,11 +323,18 @@ async def add_joke(session: AsyncSession, user_id: int, joke: str) -> None:
 # --- weights -------------------------------------------------------------------------------
 
 
-async def add_weight(session: AsyncSession, user_id: int, kg: float) -> WeightEntry:
-    row = WeightEntry(user_id=user_id, kg=kg)
+async def add_weight(
+    session: AsyncSession, user_id: int, kg: float, *, recorded_at: datetime | None = None
+) -> WeightEntry:
+    row = WeightEntry(user_id=user_id, kg=kg, recorded_at=recorded_at or utcnow())
     session.add(row)
     await session.flush()
     return row
+
+
+async def delete_weight(session: AsyncSession, entry: WeightEntry) -> None:
+    await session.delete(entry)
+    await session.flush()
 
 
 async def weights(session: AsyncSession, user_id: int) -> list[WeightEntry]:

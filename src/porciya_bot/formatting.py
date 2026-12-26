@@ -161,11 +161,17 @@ def format_weight(
     prev_date: date | None,
     lang: str,
     trend: WeightTrend | None = None,
+    replaced_kg: float | None = None,
 ) -> str:
+    """``replaced_kg``: today's earlier weigh-in that this one replaced."""
+    replaced = (
+        [t("weight.replaced", lang, kg=fmt_kg(replaced_kg))] if replaced_kg is not None else []
+    )
     if change.prev_kg is None or change.delta_prev is None or change.pct_prev is None:
-        return t("weight.first", lang, kg=fmt_kg(change.kg))
+        return "\n".join([t("weight.first", lang, kg=fmt_kg(change.kg)), *replaced])
     direction = "lost" if change.delta_prev < 0 else "gained" if change.delta_prev > 0 else "same"
     lines = [
+        *replaced,
         t("weight.current", lang, kg=fmt_kg(change.kg)),
         t(
             f"weight.vs_prev_{direction}",

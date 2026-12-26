@@ -18,6 +18,7 @@ from ..db.models import DailySummary, Meal, User, utcnow
 from ..db.repo import Database
 from ..formatting import (
     esc,
+    fmt_kg,
     format_profile,
     format_today,
     format_week,
@@ -301,16 +302,28 @@ def build_router(
     async def cmd_weight(message: Message, command: CommandObject) -> None:
         if message.from_user is None:
             return
-        kg = parse_weight(command.args)
         lang = await lang_for(message)
+        if (command.args or "").strip() == "-":
+            await delete_latest_weight(message, lang)
+            return
+        kg = parse_weight(command.args)
         if kg is None:
             await message.reply(t("weight.usage", lang))
             return
+        now = utcnow()
         async with db.session() as session:
             user = await ensure_user(session, message)
-            await repo.add_weight(session, user.id, kg)
+            # One weigh-in a day: a second one is a typo being fixed.
+            start, end = stats.day_bounds_utc(today(), settings.tz)
+            same_day = [
+                e for e in await repo.weights(session, user.id) if start <= e.recorded_at < end
+            ]
+            for entry in same_day:
+                await repo.delete_weight(session, entry)
+            await repo.add_weight(session, user.id, kg, recorded_at=now)
             entries = await repo.weights(session, user.id)
             await session.commit()
+        replaced_kg = same_day[-1].kg if same_day else None
         change = weight_change(entries)
         assert change is not None
         prev_date = (
@@ -318,6 +331,21 @@ def build_router(
             if len(entries) >= 2
             else None
         )
-        await message.reply(format_weight(change, prev_date, lang, weight_trend(entries)))
+        await message.reply(
+            format_weight(change, prev_date, lang, weight_trend(entries), replaced_kg)
+        )
+
+    async def delete_latest_weight(message: Message, lang: str) -> None:
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            entries = await repo.weights(session, user.id)
+            if entries:
+                await repo.delete_weight(session, entries[-1])
+            await session.commit()
+        if not entries:
+            await message.reply(t("weight.nothing", lang))
+            return
+        day = stats.local_date(entries[-1].recorded_at, settings.tz).strftime("%d.%m")
+        await message.reply(t("weight.deleted", lang, kg=fmt_kg(entries[-1].kg), date=day))
 
     return router

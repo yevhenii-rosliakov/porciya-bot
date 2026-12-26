@@ -25,7 +25,7 @@ help:
     /sex m or /sex f — sex (to compute your calorie needs)
     /activity desk job, gym 3×/week — your daily activity
     /about want to lose 10 kg — goals, restrictions, anything
-    /weight 102 — log your weight (I'll show what you lost or gained)
+    /weight 102 — log your weight (I'll show what you lost or gained); got it wrong? Send it again, or <code>/weight -</code>
     /profile — what I know about you
     To clear a field: <code>/about -</code>, <code>/height -</code> etc.
 
@@ -142,7 +142,10 @@ profile:
   about_usage: "Tell me about yourself (goals, restrictions, anything): <code>/about want to lose 10 kg, no pork</code>\nClear: <code>/about -</code>"
 
 weight:
-  usage: "Send your weight in kg: <code>/weight 102</code> or <code>/weight 101.5</code>"
+  usage: "Send your weight in kg: <code>/weight 102</code> or <code>/weight 101.5</code>\nDelete the last weigh-in: <code>/weight -</code>"
+  replaced: "✏️ Replaced today's weigh-in (it was {kg} kg)."
+  deleted: "🗑 Deleted the weigh-in: {kg} kg on {date}."
+  nothing: "🤷 There are no weigh-ins to delete."
   first: "⚖️ Saved: <b>{kg} kg</b>. Now there's something to compare with."
   current: "⚖️ <b>{kg} kg</b>"
   vs_prev_lost: "📉 Since the last weigh-in ({prev} kg, {date}): <b>{delta} kg ({pct}%)</b>"
