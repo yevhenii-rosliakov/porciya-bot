@@ -14,7 +14,7 @@ from .. import i18n
 from ..analyzer import Analyzer
 from ..config import Settings
 from ..db import repo, stats
-from ..db.models import Activity, Meal, User, utcnow
+from ..db.models import DailySummary, Meal, User, utcnow
 from ..db.repo import Database
 from ..formatting import (
     esc,
@@ -186,8 +186,11 @@ def build_router(
             if isinstance(entry, Meal):
                 text = t("undo.meal", lang, dish=esc(entry.dish), kcal=entry.kcal)
                 await repo.delete_meal(session, entry.id)
+            elif isinstance(entry, DailySummary):
+                day = entry.date.strftime("%d.%m")
+                text = t("undo.summary", lang, date=day, kcal=entry.kcal)
+                await repo.delete_daily_summary(session, entry.user_id, entry.date)
             else:
-                assert isinstance(entry, Activity)
                 text = t("undo.activity", lang, what=esc(entry.description), kcal=entry.kcal_burned)
                 await repo.delete_activity(session, entry.id)
             await session.commit()

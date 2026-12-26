@@ -2,24 +2,29 @@
 
 from __future__ import annotations
 
+import inspect
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+import pytest
+from aiogram.filters import CommandObject
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
 from porciya_bot.db import repo, stats
-from porciya_bot.db.models import Activity, DailySummary
+from porciya_bot.db.models import Activity, DailySummary, Meal, utcnow
 from porciya_bot.formatting import format_today
+from porciya_bot.handlers.commands import build_router
 from porciya_bot.migrate import upgrade_to_head
 
 from .conftest import ROOT
 from .fakes_anthropic import classify_json, day_json, extract_json, review_json, text_response
 from .helpers import add_meal, add_user
 from .test_new_features import text_meal
-from .test_pipeline import make_pipeline, meal
+from .test_pipeline import count, make_pipeline, meal
 
 TZ = ZoneInfo("Europe/Warsaw")
 DAY = date(2026, 12, 2)
@@ -39,6 +44,42 @@ async def add_summary(session, uid: int = 1, *, recorded_at: datetime, **kw) -> 
     return await repo.upsert_daily_summary(
         session, user_id=uid, day=DAY, recorded_at=recorded_at, **(numbers | kw)
     )
+
+
+class Commands:
+    """Runs command handlers and collects their replies."""
+
+    def __init__(self, settings, db, pipeline=None, analyzer=None) -> None:
+        pipeline = pipeline or SimpleNamespace(user_language=self._language)
+        router = build_router(settings, db, pipeline, analyzer)  # type: ignore[arg-type]
+        self.handlers = {h.callback.__name__: h.callback for h in router.message.handlers}
+        self.replies: list[str] = []
+
+    @staticmethod
+    async def _language(user_id: int) -> str:
+        return "uk"
+
+    async def run(self, name: str, args: str | None = None, *, uid: int = 7, reply_to=None) -> str:
+        async def reply(text: str) -> None:
+            self.replies.append(text)
+
+        message = SimpleNamespace(
+            from_user=SimpleNamespace(id=uid, first_name="Оля", username=None),
+            chat=SimpleNamespace(id=-100, type="supergroup"),
+            message_id=500,
+            reply_to_message=SimpleNamespace(message_id=reply_to) if reply_to else None,
+            reply=reply,
+        )
+        handler = self.handlers[f"cmd_{name}"]
+        params = inspect.signature(handler).parameters
+        extra = {"command": CommandObject(command=name, args=args)} if "command" in params else {}
+        await handler(message, **extra)
+        return self.replies[-1]
+
+
+@pytest.fixture
+def commands(settings, db) -> Commands:
+    return Commands(settings, db)
 
 
 def migrated_to(path, revision: str) -> str:
@@ -151,7 +192,105 @@ def test_migration_0007_applies_to_a_database_at_0006(tmp_path) -> None:
     conn.close()
     upgrade_to_head(ROOT / "migrations", url)
     conn = sqlite3.connect(path)
-    assert conn.execute("SELECT kcal, recorded_at FROM daily_summaries").fetchall() == [
-        (2000, None)
-    ]
+    row = conn.execute(
+        "SELECT kcal, recorded_at, chat_id, source_message_ids, reply_message_id "
+        "FROM daily_summaries"
+    ).fetchall()
+    assert row == [(2000, None, None, "", None)]
     conn.close()
+
+
+# --- A2. undoing a day summary -----------------------------------------------------------
+
+
+async def _post_summary(fake_bot, db, settings, *extra):
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("day_screenshot")),
+            text_response(extract_json(kcal=2100)),
+            text_response(day_json()),
+            *extra,
+        ],
+    )
+    await p.process(meal(20))
+    return p, client
+
+
+async def test_undo_as_a_reply_deletes_the_summary(db, settings, fake_bot, commands) -> None:
+    await _post_summary(fake_bot, db, settings)
+    async with db.session() as s:
+        row = (await s.execute(select(DailySummary))).scalar_one()
+    reply_id = fake_bot.sent[0]["message_id"]
+    assert (row.chat_id, row.source_message_ids, row.reply_message_id) == (-100, "20", reply_id)
+    assert "не твоя" in await commands.run("undo", uid=8, reply_to=reply_id)
+    assert await count(db, DailySummary) == 1
+    assert "2100 ккал" in await commands.run("undo", reply_to=reply_id)
+    assert await count(db, DailySummary) == 0
+
+
+async def test_plain_undo_takes_the_latest_of_all_three(db, commands) -> None:
+    now = utcnow()
+    async with db.session() as s:
+        await add_user(s, 7)
+        await repo.add_activity(s, workout(300, now - timedelta(minutes=30), uid=7))
+        await repo.upsert_daily_summary(
+            s,
+            user_id=7,
+            day=DAY,
+            kcal=2100,
+            protein_g=1,
+            fat_g=1,
+            carbs_g=1,
+            recorded_at=now - timedelta(minutes=20),
+            chat_id=-100,
+        )
+        await add_meal(s, 7, now - timedelta(minutes=10), 400)
+        await s.commit()
+        assert await repo.latest_entry(s, 7, -200, now - timedelta(hours=1)) is None
+    assert "400 ккал" in await commands.run("undo")
+    assert "підсумок дня за 02.12" in await commands.run("undo")
+    assert "тренування" in await commands.run("undo")
+    assert "Нема чого" in await commands.run("undo")
+
+
+async def test_a_new_summary_forgets_the_old_ones_messages(db) -> None:
+    async with db.session() as s:
+        await add_user(s, 1)
+        first = await add_summary(s, recorded_at=at(12), chat_id=-100, source_message_ids="5")
+        first.reply_message_id = 6
+        await add_summary(s, recorded_at=at(17), chat_id=-100, source_message_ids="8")
+        await s.commit()
+        assert await repo.entry_for_message(s, -100, 6) is None
+        assert await repo.entry_for_message(s, -100, 5) is None
+        assert isinstance(await repo.entry_for_message(s, -100, 8), DailySummary)
+
+
+async def test_revision_drops_a_summary_that_was_the_meals_screenshot(
+    db, settings, fake_bot
+) -> None:
+    p, _ = await _post_summary(
+        fake_bot,
+        db,
+        settings,
+        text_response(classify_json("day_screenshot", "food_photo")),
+        text_response(extract_json(kcal=650)),
+        text_response(review_json(screenshot_matches_photo="match", macros_from="screenshot")),
+    )
+    await p.process(meal(20, 21, revision=2))
+    assert (await count(db, DailySummary), await count(db, Meal)) == (0, 1)
+
+
+async def test_revision_keeps_a_real_summary_followed_by_a_plate(db, settings, fake_bot) -> None:
+    p, _ = await _post_summary(
+        fake_bot,
+        db,
+        settings,
+        text_response(classify_json("day_screenshot", "food_photo")),
+        text_response(extract_json(kcal=2100)),
+        text_response(review_json(kcal=500, screenshot_matches_photo="mismatch")),
+    )
+    await p.process(meal(20, 21, revision=2))
+    assert (await count(db, DailySummary), await count(db, Meal)) == (1, 1)

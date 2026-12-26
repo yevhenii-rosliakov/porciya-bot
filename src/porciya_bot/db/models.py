@@ -114,6 +114,10 @@ class DailySummary(Base):
     # Entries logged after this moment are added on top of the summary. NULL (rows from
     # before the column existed): the summary overrides the whole day.
     recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Where it was posted and the bot's reply, so /undo can find it (as for meals).
+    chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    source_message_ids: Mapped[str] = mapped_column(String(256), default="", server_default="")
+    reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class Activity(Base):

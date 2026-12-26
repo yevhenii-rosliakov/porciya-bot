@@ -152,12 +152,13 @@ def _has_message(column, message_id: int):
     )
 
 
-async def entry_for_message(
-    session: AsyncSession, chat_id: int, message_id: int
-) -> Meal | Activity | None:
-    """The meal or workout a message belongs to: the bot's reply about it, or one of the
-    user's own photo/text messages."""
-    for model in (Meal, Activity):
+type Entry = Meal | Activity | DailySummary
+
+
+async def entry_for_message(session: AsyncSession, chat_id: int, message_id: int) -> Entry | None:
+    """The meal, workout or day summary a message belongs to: the bot's reply about it, or
+    one of the user's own photo/text messages."""
+    for model in (Meal, Activity, DailySummary):
         row = await session.scalar(
             select(model)
             .where(
@@ -174,8 +175,9 @@ async def entry_for_message(
 
 async def latest_entry(
     session: AsyncSession, user_id: int, chat_id: int, since_utc: datetime
-) -> Meal | Activity | None:
-    """The user's most recent meal or workout in this chat since ``since_utc``."""
+) -> Entry | None:
+    """The user's most recent meal, workout or day summary in this chat since
+    ``since_utc``."""
     meal = await session.scalar(
         select(Meal)
         .where(Meal.user_id == user_id, Meal.chat_id == chat_id, Meal.eaten_at >= since_utc)
@@ -192,9 +194,24 @@ async def latest_entry(
         .order_by(Activity.done_at.desc(), Activity.id.desc())
         .limit(1)
     )
-    if meal is None or workout is None:
-        return meal or workout
-    return meal if meal.eaten_at >= workout.done_at else workout
+    summary = await session.scalar(
+        select(DailySummary)
+        .where(
+            DailySummary.user_id == user_id,
+            DailySummary.chat_id == chat_id,
+            DailySummary.recorded_at >= since_utc,
+        )
+        .order_by(DailySummary.recorded_at.desc())
+        .limit(1)
+    )
+    found: list[tuple[datetime, Entry]] = []
+    if meal is not None:
+        found.append((meal.eaten_at, meal))
+    if workout is not None:
+        found.append((workout.done_at, workout))
+    if summary is not None and summary.recorded_at is not None:
+        found.append((summary.recorded_at, summary))
+    return max(found, key=lambda f: f[0])[1] if found else None
 
 
 # --- activities ----------------------------------------------------------------------------
@@ -235,6 +252,8 @@ async def upsert_daily_summary(
     fiber_g: int = 0,
     source: str = "screenshot",
     recorded_at: datetime | None = None,
+    chat_id: int | None = None,
+    source_message_ids: str = "",
 ) -> DailySummary:
     """Save the day's summary, replacing an earlier one. ``recorded_at`` defaults to now."""
     row = await session.get(DailySummary, (user_id, day))
@@ -246,8 +265,17 @@ async def upsert_daily_summary(
     row.fiber_g = fiber_g
     row.source = source
     row.recorded_at = recorded_at or utcnow()
+    row.chat_id = chat_id
+    row.source_message_ids = source_message_ids
+    row.reply_message_id = None  # the reply about the replaced summary isn't this one's
     await session.flush()
     return row
+
+
+async def delete_daily_summary(session: AsyncSession, user_id: int, day: date) -> None:
+    await session.execute(
+        delete(DailySummary).where(DailySummary.user_id == user_id, DailySummary.date == day)
+    )
 
 
 async def summaries_between(

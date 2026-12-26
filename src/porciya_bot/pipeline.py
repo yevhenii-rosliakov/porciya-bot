@@ -10,7 +10,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from aiogram import Bot
@@ -33,7 +33,7 @@ from .analyzer import (
 )
 from .config import Settings
 from .db import repo, stats
-from .db.models import Activity, Meal, utcnow
+from .db.models import Activity, DailySummary, Meal, utcnow
 from .db.repo import Database
 from .i18n import t
 from .maintenance import observed_maintenance
@@ -78,6 +78,8 @@ class _MealState:
     reply_message_id: int | None
     updated: float
     activity_id: int | None = None
+    # The day whose summary this photo message stored.
+    summary_day: date | None = None
 
 
 class MealPipeline:
@@ -192,7 +194,7 @@ class MealPipeline:
         key = "errors.rate_limited" if kind == "meal" else "errors.chat_rate_limited"
         return t(key, lang, limit=self.settings.rate_limit_per_hour)
 
-    def summary_day(self, now_local: datetime):
+    def summary_day(self, now_local: datetime) -> date:
         day = now_local.date()
         if now_local.hour < self.settings.summary_cutoff_hour:
             day -= timedelta(days=1)
@@ -333,7 +335,7 @@ class MealPipeline:
             return
 
         edit_id = prev.reply_message_id if prev else None
-        prev_meal_id = prev.meal_id if prev else None
+        summary_day = prev.summary_day if prev else None
         result = outcome.result
         if result is None or not result.ok:
             # Nothing to store: a short reply, an unreadable screenshot, or a review that
@@ -343,7 +345,7 @@ class MealPipeline:
                 chat_id, text or t("errors.unparsed", lang), reply_to=reply_to, edit_id=edit_id
             )
             self._state[meal.token] = _MealState(
-                prev_meal_id, reply_id, time.monotonic(), replaced_activity_id
+                replaced_id, reply_id, time.monotonic(), replaced_activity_id, summary_day
             )
             log.info(
                 "meal processed",
@@ -355,6 +357,8 @@ class MealPipeline:
         weight_g = 0  # grams logged in the app, shown above the macro lines
         stored_meal_id: int | None = None
         stored_activity_id: int | None = None
+        # What was stored, as (model, primary key), to save the reply's message id on it.
+        stored: tuple[type[Meal | Activity | DailySummary], Any] | None = None
         numbers: dict[str, int] | None = outcome.macros.as_dict() if outcome.macros else None
         async with self.db.session() as session:
             if replaced_id:
@@ -371,6 +375,11 @@ class MealPipeline:
                 # The screenshot is for some other food: its numbers don't describe this
                 # plate, so the photo estimate is stored instead.
                 mismatch = review.screenshot_matches_photo == "mismatch"
+                if summary_day is not None and not mismatch:
+                    # The first pass took this meal's screenshot for a whole day's totals.
+                    # On a mismatch it really was the day's, so that summary stays.
+                    await repo.delete_daily_summary(session, meal.user_id, summary_day)
+                    summary_day = None
                 numbers = {
                     "kcal": review.kcal,
                     "protein_g": review.protein_g,
@@ -431,17 +440,22 @@ class MealPipeline:
                     ),
                 )
                 stored_meal_id = row.id
+                stored = (Meal, row.id)
             elif isinstance(review, DayReview) and outcome.macros is not None:
+                summary_day = self.summary_day(now_local)
                 await repo.upsert_daily_summary(
                     session,
                     user_id=meal.user_id,
-                    day=self.summary_day(now_local),
+                    day=summary_day,
                     **outcome.macros.as_dict(),
                     burned_kcal=outcome.macros.burned_kcal,
                     fiber_g=outcome.macros.fiber_g,
                     source="screenshot",
                     recorded_at=now_utc,
+                    chat_id=chat_id,
+                    source_message_ids=",".join(str(m) for m in meal.message_ids),
                 )
+                stored = (DailySummary, (meal.user_id, summary_day))
             elif isinstance(review, ActivityReview) and outcome.activity is not None:
                 numbers = None
                 done = await repo.add_activity(
@@ -458,6 +472,7 @@ class MealPipeline:
                     ),
                 )
                 stored_activity_id = done.id
+                stored = (Activity, done.id)
             assert review is not None
             await repo.add_joke(session, meal.user_id, review.joke)
             await session.commit()
@@ -481,18 +496,14 @@ class MealPipeline:
             if numbers.get("alcohol_g"):
                 text += "\n" + t("alcohol_line", lang, alcohol=numbers["alcohol_g"])
         reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
-        if reply_id and (stored_meal_id or stored_activity_id):
+        if reply_id and stored:
             async with self.db.session() as session:
-                row = (
-                    await session.get(Meal, stored_meal_id)
-                    if stored_meal_id
-                    else await session.get(Activity, stored_activity_id)
-                )
+                row = await session.get(*stored)
                 if row is not None:
                     row.reply_message_id = reply_id
                     await session.commit()
         self._state[meal.token] = _MealState(
-            stored_meal_id, reply_id, time.monotonic(), stored_activity_id
+            stored_meal_id, reply_id, time.monotonic(), stored_activity_id, summary_day
         )
         log.info(
             "meal processed",

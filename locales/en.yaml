@@ -79,6 +79,7 @@ eat:
 undo:
   meal: "🗑 Removed: {dish} ({kcal} kcal). As if you never ate it."
   activity: "🗑 Removed the workout: {what} ({kcal} kcal burned)."
+  summary: "🗑 Removed the day summary for {date} ({kcal} kcal). That day is counted from its logged meals again."
   nothing: "🤷 Nothing to remove. /undo as a reply to my review removes that exact meal."
   not_yours: "🙅 That's not your meal. Only the person who ate it can remove it."
 

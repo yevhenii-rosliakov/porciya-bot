@@ -97,8 +97,8 @@ and today's running total (`/today`).
   recomputed (`macros_source = corrected`) and the reply shows the old and new kcal.
   Anything else gets a normal chat answer. Replies under someone else's meal never change
   it.
-- **Undo.** `/undo` as a reply to the bot's review (or to your own photo) deletes that meal
-  or workout. Plain `/undo` deletes your latest entry in this chat from the last
+- **Undo.** `/undo` as a reply to the bot's review (or to your own photo) deletes that meal,
+  workout or day summary (the day is then counted from its meals again). Plain `/undo` deletes your latest entry in this chat from the last
   `UNDO_WINDOW_HOURS`.
 - **Profile.** Everyone can tell the bot their age (`/age`, adults only: under 18 is
   refused), sex (`/sex`), height
@@ -143,7 +143,7 @@ recent jokes to the model so it doesn't repeat itself.
 | `/today` | Today's kcal and macros, kcal burned in workouts and how much of it went into the budget, the calorie target and what's left, protein and fibre vs their targets |
 | `/week` | The last 7 days: kcal per day (partly logged days marked), averages over complete days vs the target, fibre, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
 | `/eat …` | Log a meal described in words, no photo |
-| `/undo` | Delete a meal or workout (reply to its review), or your latest entry |
+| `/undo` | Delete a meal, workout or day summary (reply to its review), or your latest entry |
 | `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
 | `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before |
 | `/age 32` | Your age (18+) |
