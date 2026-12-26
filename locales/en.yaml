@@ -69,6 +69,7 @@ week:
   fiber_target: "🥦 Average fibre: {fiber} of {target} g a day"
   vs_target_over: "🎯 That's {diff} kcal over your target ({target})"
   vs_target_under: "🎯 That's {diff} kcal under your target ({target})"
+  score: "⭐ Average meal score: {score}/10 · junk meals: {junk}"
   workouts: "🏋️ Workouts: {count} · {kcal} kcal burned"
   photo_gap_more: "📸 The photos show <b>{pct}%</b> more food than your app says on average (meals: {meals}). Weigh it honestly 😏"
   photo_gap_less: "📸 The photos show {pct}% less food than you logged (meals: {meals}). Playing it safe?"

@@ -56,6 +56,27 @@ async def test_top_ranks_people_who_logged_in_this_chat(db, commands) -> None:
     assert "77" not in text and "кг" not in text
 
 
+# --- B3. scores in /week -------------------------------------------------------------------
+
+
+async def test_week_shows_the_average_score_and_junk_count(db, commands) -> None:
+    async with db.session() as s:
+        await add_user(s, 7)
+        await add_day(s, 7, 10, score=8)
+        await add_meal(s, 7, datetime(2026, 12, 11, 12), 900, score=2, junk=True)
+        await s.commit()
+    assert "Середня оцінка страв: 6.0/10 · фастфуду й солодкого: 1" in await commands.run("week")
+
+
+async def test_week_without_meals_has_no_score(db, commands) -> None:
+    async with db.session() as s:
+        await add_user(s, 7)
+        await repo.add_activity(s, workout(300, datetime(2026, 12, 11, 8), uid=7))
+        await s.commit()
+    text = await commands.run("week")
+    assert "Тренувань: 1" in text and "оцінка" not in text
+
+
 async def test_top_with_nobody(commands) -> None:
     assert (await commands.run("top")).startswith("📭")
     assert format_top([], "en").startswith("📭")

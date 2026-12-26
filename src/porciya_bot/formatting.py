@@ -133,6 +133,8 @@ def format_week(
             lines.append(t("week.fiber", lang, fiber=week.avg("fiber_g")))
     elif logged:
         lines.append(t("week.no_complete_days", lang, logged=len(logged)))
+    if week.avg_score is not None:
+        lines.append(t("week.score", lang, score=week.avg_score, junk=week.junk_meals))
     if week.workouts:
         lines.append(t("week.workouts", lang, count=week.workouts, kcal=week.burned_kcal))
     trend_line = format_trend(trend, lang)

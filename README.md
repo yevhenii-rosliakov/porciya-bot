@@ -145,7 +145,7 @@ recent jokes to the model so it doesn't repeat itself.
 | Command | What it does |
 |---|---|
 | `/today` | Today's kcal and macros, kcal burned in workouts and how much of it went into the budget, the calorie target and what's left, protein and fibre vs their targets |
-| `/week` | The last 7 days: kcal per day (partly logged days marked), averages over complete days vs the target, fibre, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
+| `/week` | The last 7 days: kcal per day (partly logged days marked), averages over complete days vs the target, fibre, the average meal score and junk-meal count, workouts, the monthly weight average, and how app screenshots compare with the photo estimates |
 | `/top` | The last 7 days for everyone who logged in this chat: complete days, days with the protein target hit, average meal score, junk meals, workouts. The numbers are each person's own, as in their `/week`; nobody's weight is shown |
 | `/eat …` | Log a meal described in words, no photo |
 | `/undo` | Delete a meal, workout or day summary (reply to its review), or your latest entry |
