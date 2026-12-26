@@ -32,6 +32,7 @@ from .analyzer import (
     MealReview,
     ReviewResult,
 )
+from .backdate import split_backdate
 from .config import Settings
 from .db import repo, stats
 from .db.models import Activity, DailySummary, Meal, utcnow
@@ -234,6 +235,8 @@ class MealPipeline:
         prev = self._state.get(meal.token)
         reply_to = meal.first_message_id
 
+        yesterday_at, caption = split_backdate(meal.captions)
+
         # A follow-up photo to a meal that was already analysed doesn't use up the user's
         # hourly limit. (After a refused or failed first pass there's no state, so the
         # follow-up is that meal's one normal use.)
@@ -264,12 +267,16 @@ class MealPipeline:
                     chat_id, t(skipped or "errors.unsupported_image", lang), reply_to=reply_to
                 )
                 return
-        elif not meal.caption:
+        elif not caption:
             await self.quota.give_back(meal.user_id, chat_id, kind)
             return
 
         now_utc = utcnow()
-        now_local, day = s.clock.local(now_utc), s.clock.day_of(now_utc)
+        # When it was eaten (or done), and the day it counts for.
+        event_at, day = now_utc, s.clock.day_of(now_utc)
+        if yesterday_at is not None:
+            day -= timedelta(days=1)
+            event_at = s.clock.at(day, yesterday_at)
         # A revision replaces whatever the earlier pass stored (a meal or a workout).
         replaced_id = prev.meal_id if prev else None
         replaced_activity_id = prev.activity_id if prev else None
@@ -309,7 +316,7 @@ class MealPipeline:
                     now_utc - timedelta(minutes=s.resend_window_minutes),
                     exclude_id=replaced_id,
                 )
-                if s.resend_window_minutes
+                if s.resend_window_minutes and yesterday_at is None
                 else None
             )
             await session.commit()
@@ -317,8 +324,9 @@ class MealPipeline:
         ctx = MealContext(
             language=t("language_name", lang),
             first_name=meal.first_name,
-            local_time=now_local.strftime("%Y-%m-%d %H:%M (%A)"),
-            caption=meal.caption,
+            local_time=s.clock.local(event_at).strftime("%Y-%m-%d %H:%M (%A)"),
+            caption=caption,
+            for_yesterday=yesterday_at is not None,
             today_before={
                 "kcal": before.kcal,
                 "protein_g": before.protein_g,
@@ -395,10 +403,12 @@ class MealPipeline:
             if isinstance(review, MealReview):
                 # The same meal resent with corrections replaces the earlier one (and keeps
                 # its time) instead of being counted twice.
-                eaten_at = now_utc
+                eaten_at, logged_at = event_at, now_utc
                 if review.same_meal_as_previous and previous is not None:
                     await repo.delete_meal(session, previous.id)
                     eaten_at = previous.eaten_at
+                    # A day summary posted in between already has this meal in it.
+                    logged_at = previous.logged_at or previous.eaten_at
                 # The screenshot is for some other food: its numbers don't describe this
                 # plate, so the photo estimate is stored instead.
                 mismatch = review.screenshot_matches_photo == "mismatch"
@@ -429,7 +439,7 @@ class MealPipeline:
                 from_text_log = (
                     not from_screenshot
                     and not mismatch
-                    and bool(meal.caption.strip())
+                    and bool(caption)
                     and review.macros_from == "text_log"
                 )
                 from_menu = outcome.had_menu and review.macros_from == "menu"
@@ -456,6 +466,7 @@ class MealPipeline:
                         message_id=meal.first_message_id,
                         source_message_ids=",".join(str(m) for m in meal.message_ids),
                         eaten_at=eaten_at,
+                        logged_at=logged_at,
                         dish=review.dish[:256],
                         **numbers,
                         macros_source=macros_source,
@@ -492,7 +503,8 @@ class MealPipeline:
                         chat_id=chat_id,
                         message_id=meal.first_message_id,
                         source_message_ids=",".join(str(m) for m in meal.message_ids),
-                        done_at=now_utc,
+                        done_at=event_at,
+                        logged_at=now_utc,
                         description=outcome.activity.description[:256],
                         minutes=outcome.activity.minutes,
                         kcal_burned=outcome.activity.kcal_burned,
@@ -522,6 +534,11 @@ class MealPipeline:
             )
             if numbers.get("alcohol_g"):
                 text += "\n" + t("alcohol_line", lang, alcohol=numbers["alcohol_g"])
+        if yesterday_at is not None:
+            when = f"{day:%d.%m}"
+            if not isinstance(review, DayReview):
+                when += f", {yesterday_at:%H:%M}"
+            text += "\n\n" + t("backdated_line", lang, when=when)
         reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
         if reply_id and stored:
             async with self.db.session() as session:

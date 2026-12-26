@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -80,8 +80,11 @@ class DayTotals:
         """Replace what was logged up to the summary with its numbers; ``meals`` and
         ``activities`` are all of the day's entries (already added to these totals)."""
         # A summary from before ``recorded_at`` existed overrides everything.
-        later = [m for m in meals if s.recorded_at and m.eaten_at > s.recorded_at]
-        later_workouts = [a for a in activities if s.recorded_at and a.done_at > s.recorded_at]
+        # Otherwise what counts is when an entry was logged, not when it was eaten: lunch
+        # logged for yesterday can't have been on yesterday evening's screenshot.
+        after = s.recorded_at or datetime.max
+        later = [m for m in meals if (m.logged_at or m.eaten_at) > after]
+        later_workouts = [a for a in activities if (a.logged_at or a.done_at) > after]
         self.kcal = s.kcal + sum(m.kcal for m in later)
         self.protein_g = s.protein_g + sum(m.protein_g for m in later)
         self.fat_g = s.fat_g + sum(m.fat_g for m in later)

@@ -513,6 +513,8 @@ class MealContext:
     first_name: str
     local_time: str
     caption: str = ""
+    # Logged for yesterday: ``local_time`` and ``today_before`` are yesterday's.
+    for_yesterday: bool = False
     today_before: dict[str, int] = field(default_factory=dict)
     # Date a daily-summary screenshot is counted for (differs from today after midnight).
     summary_date: str = ""
@@ -537,6 +539,11 @@ class MealContext:
             "today_total_before_this_meal": self.today_before,
             "recent_jokes_do_not_repeat": self.recent_jokes,
         }
+        if self.for_yesterday:
+            payload["logged_for_yesterday"] = (
+                "This was yesterday and is only being logged now: local_time and "
+                "today_total_before_this_meal are about that day, not today."
+            )
         if self.logged_macros is not None:
             payload["logged_macros_from_screenshot"] = self.logged_macros
         if self.summary_date:

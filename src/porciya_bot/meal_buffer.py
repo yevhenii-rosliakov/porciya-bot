@@ -88,13 +88,18 @@ class BufferedMeal:
         return ids
 
     @property
-    def caption(self) -> str:
+    def captions(self) -> list[str]:
+        """The description or the photos' captions, without repeats."""
         seen: list[str] = [self.text.strip()] if self.text.strip() else []
         for i in self.items:
             c = (i.caption or "").strip()
             if c and c not in seen:
                 seen.append(c)
-        return "\n".join(seen)
+        return seen
+
+    @property
+    def caption(self) -> str:
+        return "\n".join(self.captions)
 
     def media_groups(self) -> set[str]:
         return {i.media_group_id for i in self.items if i.media_group_id}

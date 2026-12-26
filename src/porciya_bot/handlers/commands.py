@@ -12,6 +12,7 @@ from aiogram.types import Message
 
 from .. import i18n
 from ..analyzer import Analyzer
+from ..backdate import split_backdate
 from ..config import Settings
 from ..db import repo, stats
 from ..db.models import DailySummary, Meal, User, utcnow
@@ -172,7 +173,7 @@ def build_router(
         if u is None:
             return
         text = (command.args or "").strip()
-        if not text:
+        if not split_backdate([text])[1]:  # nothing, or just "yesterday"
             await message.reply(t("eat.usage", await lang_for(message)))
             return
         await pipeline.process(

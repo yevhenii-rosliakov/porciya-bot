@@ -76,6 +76,9 @@ class Meal(Base):
     # The bot's review message, so a revision can edit it.
     reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     eaten_at: Mapped[datetime] = mapped_column(DateTime)
+    # When it was posted, if that isn't ``eaten_at`` (a meal logged for yesterday). NULL:
+    # the same moment.
+    logged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     dish: Mapped[str] = mapped_column(String(256), default="")
     kcal: Mapped[int] = mapped_column(Integer, default=0)
     protein_g: Mapped[int] = mapped_column(Integer, default=0)
@@ -136,6 +139,8 @@ class Activity(Base):
     source_message_ids: Mapped[str] = mapped_column(String(256), default="")
     reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     done_at: Mapped[datetime] = mapped_column(DateTime)
+    # As for meals: when it was posted, if that isn't ``done_at``.
+    logged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     description: Mapped[str] = mapped_column(String(256), default="")
     minutes: Mapped[int] = mapped_column(Integer, default=0)
     kcal_burned: Mapped[int] = mapped_column(Integer, default=0)

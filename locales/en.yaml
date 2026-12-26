@@ -15,6 +15,7 @@ help:
     • At a restaurant, send the dish + a photo of the menu with it, and I'll use its ingredients and weight.
     • Send a screenshot of the whole day's totals and it replaces what you logged before it; anything logged later is added on top.
     • No photo: <code>/eat two eggs, buttered toast, latte</code> and I'll estimate it from the description.
+    • Forgot to log something yesterday? Start with "yesterday": <code>/eat yesterday 19:30 borscht</code>, or the same in a photo's caption (without a time it's noon).
     • Got the portion wrong? Reply to my review: "it was half", "it's 450 kcal" and I'll recount.
     • Logged the wrong thing? /undo as a reply to my review (or just /undo for your last entry).
     • Reply to my messages or mention me with @ and I'll answer.
@@ -99,7 +100,11 @@ remind:
   "off": "🔕 OK, you won't be in the evening digest or the weekly table. To come back: <code>/remind on</code>"
 
 eat:
-  usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>"
+  usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>\nForgot it yesterday: <code>/eat yesterday 19:30 borscht</code>"
+
+# A caption or /eat text starting with one of these is logged for yesterday.
+backdate:
+  words: ["yesterday"]
 
 undo:
   meal: "🗑 Removed: {dish} ({kcal} kcal). As if you never ate it."
@@ -188,6 +193,8 @@ weight_line: "Portion weight: <b>{grams} g</b>"
 macros_line: "Protein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
 # Added under the macro lines only when the meal has alcohol.
 alcohol_line: "Alcohol: <b>{alcohol} g</b>"
+# Appended when something is logged for yesterday.
+backdated_line: "📅 Logged for yesterday: <b>{when}</b>"
 # Appended when a reply corrects a stored meal.
 corrected_line: "✏️ Was {old} → now <b>{kcal} kcal</b>\nProtein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
 

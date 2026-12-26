@@ -177,12 +177,14 @@ async def entry_for_message(session: AsyncSession, chat_id: int, message_id: int
 async def latest_entry(
     session: AsyncSession, user_id: int, chat_id: int, since_utc: datetime
 ) -> Entry | None:
-    """The user's most recent meal, workout or day summary in this chat since
-    ``since_utc``."""
+    """The meal, workout or day summary the user logged last in this chat, if that was at
+    or after ``since_utc``."""
+    meal_logged = func.coalesce(Meal.logged_at, Meal.eaten_at)
+    workout_logged = func.coalesce(Activity.logged_at, Activity.done_at)
     meal = await session.scalar(
         select(Meal)
-        .where(Meal.user_id == user_id, Meal.chat_id == chat_id, Meal.eaten_at >= since_utc)
-        .order_by(Meal.eaten_at.desc(), Meal.id.desc())
+        .where(Meal.user_id == user_id, Meal.chat_id == chat_id, meal_logged >= since_utc)
+        .order_by(meal_logged.desc(), Meal.id.desc())
         .limit(1)
     )
     workout = await session.scalar(
@@ -190,9 +192,9 @@ async def latest_entry(
         .where(
             Activity.user_id == user_id,
             Activity.chat_id == chat_id,
-            Activity.done_at >= since_utc,
+            workout_logged >= since_utc,
         )
-        .order_by(Activity.done_at.desc(), Activity.id.desc())
+        .order_by(workout_logged.desc(), Activity.id.desc())
         .limit(1)
     )
     summary = await session.scalar(
@@ -207,9 +209,9 @@ async def latest_entry(
     )
     found: list[tuple[datetime, Entry]] = []
     if meal is not None:
-        found.append((meal.eaten_at, meal))
+        found.append((meal.logged_at or meal.eaten_at, meal))
     if workout is not None:
-        found.append((workout.done_at, workout))
+        found.append((workout.logged_at or workout.done_at, workout))
     if summary is not None and summary.recorded_at is not None:
         found.append((summary.recorded_at, summary))
     return max(found, key=lambda f: f[0])[1] if found else None

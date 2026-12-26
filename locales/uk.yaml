@@ -14,6 +14,7 @@ help:
     • У ресторані кинь фото страви + фото меню з нею — врахую склад і вихід з меню.
     • Кинь скріншот підсумку дня — він замінить усе, записане до нього; що запишеш потім — додам зверху.
     • Без фото: <code>/eat два яйця, тост з маслом, кава з молоком</code> — оціню з опису.
+    • Забув записати вчора? Почни з «вчора»: <code>/eat вчора 19:30 борщ</code> або так само в підписі до фото (без часу — на полудень).
     • Помилився з порцією? Відповідай на мій розбір: «це була половина», «там 450 ккал» — перерахую.
     • Записалось не те? /undo у відповідь на мій розбір (або просто /undo — останній запис) — видалю.
     • Відповідай на мої повідомлення або клич мене через @ — відповім.
@@ -98,7 +99,11 @@ remind:
   "off": "🔕 Ок, у вечірньому підсумку й тижневій таблиці тебе не буде. Повернутись: <code>/remind on</code>"
 
 eat:
-  usage: "Опиши, що з'їв(ла): <code>/eat два яйця, тост з маслом, кава з молоком</code>"
+  usage: "Опиши, що з'їв(ла): <code>/eat два яйця, тост з маслом, кава з молоком</code>\nЗабув(ла) вчора: <code>/eat вчора 19:30 борщ</code>"
+
+# A caption or /eat text starting with one of these is logged for yesterday.
+backdate:
+  words: ["вчора"]
 
 undo:
   meal: "🗑 Видалив: {dish} ({kcal} ккал). Наче й не їв(ла)."
@@ -187,6 +192,8 @@ weight_line: "Вага порції: <b>{grams} г</b>"
 macros_line: "Білки: <b>{protein} г</b>\nЖири: <b>{fat} г</b>\nВуглеводи: <b>{carbs} г</b>"
 # Added under the macro lines only when the meal has alcohol.
 alcohol_line: "Алкоголь: <b>{alcohol} г</b>"
+# Appended when something is logged for yesterday.
+backdated_line: "📅 Записав на вчора: <b>{when}</b>"
 # Appended when a reply corrects a stored meal.
 corrected_line: "✏️ Було {old} → тепер <b>{kcal} ккал</b>\nБілки: <b>{protein} г</b>\nЖири: <b>{fat} г</b>\nВуглеводи: <b>{carbs} г</b>"
 
