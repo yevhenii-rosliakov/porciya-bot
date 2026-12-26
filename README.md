@@ -276,6 +276,8 @@ helm install porciya oci://ghcr.io/<owner>/charts/porciya-bot -n porciya \
 
 - The bot always runs as **one replica with the `Recreate` strategy**, because long polling
   and SQLite don't support two instances at once.
+- On shutdown (a deploy, a node drain) the bot stops taking updates, analyses the photos it
+  already has and only then exits, within `terminationGracePeriodSeconds` (120 by default).
 - A PVC is mounted at `/data` (default 1Gi). Set `persistence.storageClass` and
   `persistence.size`, or pass `persistence.existingClaim`. The chart-created PVC carries
   `helm.sh/resource-policy: keep`, so `helm uninstall` won't delete your data.

@@ -151,7 +151,9 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 priorityClassName: ""
-terminationGracePeriodSeconds: 30
+# On shutdown the bot finishes the meals it is analysing (up to 105 s in total); a shorter
+# grace period would kill it halfway and lose them.
+terminationGracePeriodSeconds: 120
 
 # Restrict egress to DNS + HTTPS (Telegram and Anthropic APIs).
 networkPolicy:

@@ -30,6 +30,12 @@ from .ratelimit import Quota
 
 log = logging.getLogger("porciya_bot")
 
+# On shutdown: how long updates being handled (/eat, chat replies) and then buffered meals
+# may take to finish. One analysis is up to half a dozen Claude calls. Together they must fit
+# in terminationGracePeriodSeconds (Helm) and stop_grace_period (docker-compose).
+HANDLERS_SHUTDOWN_SECONDS = 30
+MEALS_SHUTDOWN_SECONDS = 75
+
 # Command menu; descriptions come from each locale's ``commands`` section.
 BOT_COMMANDS = [
     "help",
@@ -167,10 +173,14 @@ async def amain(settings: Settings) -> None:
     @dp.shutdown()
     async def on_shutdown() -> None:
         health.polling_started = False
-        await buffer.aclose()
+        await buffer.aclose(MEALS_SHUTDOWN_SECONDS)
 
     try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        await dp.start_polling(
+            bot,
+            allowed_updates=dp.resolve_used_update_types(),
+            tasks_shutdown_timeout=HANDLERS_SHUTDOWN_SECONDS,
+        )
     finally:
         await bot.session.close()
         await client.close()

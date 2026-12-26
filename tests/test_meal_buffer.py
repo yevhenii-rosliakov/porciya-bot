@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import asyncio
 
+import yaml
+
+from porciya_bot.main import HANDLERS_SHUTDOWN_SECONDS, MEALS_SHUTDOWN_SECONDS
 from porciya_bot.meal_buffer import BufferedMeal, MealBuffer, PhotoItem
+
+from .conftest import ROOT
 
 
 class Clock:
@@ -88,6 +93,47 @@ async def test_pending_meal_flushed_when_window_exceeded() -> None:
     await asyncio.sleep(0)
     assert [m.message_ids for m in emitted] == [[1]]
     await buf.aclose()
+
+
+async def test_aclose_emits_pending_and_waits_for_in_flight() -> None:
+    done: list[list[int]] = []
+
+    async def slow(meal: BufferedMeal) -> None:
+        await asyncio.sleep(0.05)
+        done.append(meal.message_ids)
+
+    clock = Clock()
+    buf = MealBuffer(slow, window=60, debounce=10, clock=clock)
+    buf.add(1, 10, photo(1))
+    clock.now = 61
+    buf.add(1, 10, photo(2))  # meal 1 is in flight now, meal 2 waits for more photos
+    buf.add(1, 20, photo(3))
+    started = asyncio.get_running_loop().time()
+    await buf.aclose(grace=5)
+    assert sorted(done) == [[1], [2], [3]]
+    assert asyncio.get_running_loop().time() - started < 1  # not the 10 s debounce
+    assert buf.pending_count() == 0
+
+
+async def test_aclose_gives_up_after_the_grace_period() -> None:
+    cancelled = asyncio.Event()
+
+    async def stuck(meal: BufferedMeal) -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.set()
+
+    buf = MealBuffer(stuck, debounce=10)
+    buf.add(1, 10, photo(1))
+    await asyncio.wait_for(buf.aclose(grace=0.05), timeout=2)
+    assert cancelled.is_set()
+
+
+def test_shutdown_fits_in_the_pods_grace_period() -> None:
+    chart = yaml.safe_load((ROOT / "charts/porciya-bot/values.yaml").read_text(encoding="utf-8"))
+    needed = HANDLERS_SHUTDOWN_SECONDS + MEALS_SHUTDOWN_SECONDS
+    assert chart["terminationGracePeriodSeconds"] >= needed + 10
 
 
 async def test_concurrent_users_are_independent() -> None:
