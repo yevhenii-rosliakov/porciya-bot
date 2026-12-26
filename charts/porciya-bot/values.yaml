@@ -55,9 +55,18 @@ config:
   dailyAnalysisCap: 500
   # /undo without a reply removes the last entry from at most this many hours ago.
   undoWindowHours: 24
+  # The local hour a new day starts at, for everything (meals, workouts, day summaries,
+  # /today, /week, targets): before it, it's still the previous day.
   summaryCutoffHour: 4
   # Share (0–1) of workout kcal added to the day's calorie budget (trackers overstate them).
   workoutEatback: 0.5
+  # Posts the bot makes on its own in every allowed group, in `timezone`: one line per person
+  # who logged something today, at this hour…
+  eveningDigestEnabled: true
+  eveningDigestHour: 21
+  # …and on this weekday (monday…sunday), instead, the week's table with a short comment.
+  weeklyRecapEnabled: true
+  weeklyRecapWeekday: sunday
   logLevel: INFO
 
 # Extra environment variables for the bot container.
@@ -149,7 +158,9 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 priorityClassName: ""
-terminationGracePeriodSeconds: 30
+# On shutdown the bot finishes the meals it is analysing (up to 105 s in total); a shorter
+# grace period would kill it halfway and lose them.
+terminationGracePeriodSeconds: 120
 
 # Restrict egress to DNS + HTTPS (Telegram and Anthropic APIs).
 networkPolicy:

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
+from zoneinfo import available_timezones
 
 from .db.models import User, WeightEntry
 
@@ -132,6 +134,16 @@ def parse_sex(raw: str | None) -> str | None:
         if word in words:
             return sex
     return None
+
+
+@lru_cache(maxsize=1)
+def _timezones() -> dict[str, str]:
+    return {name.lower(): name for name in available_timezones()}
+
+
+def parse_timezone(raw: str | None) -> str | None:
+    """'europe/kyiv', 'America/New York' -> the IANA name, or None if there's no such zone."""
+    return _timezones().get("_".join((raw or "").split()).lower())
 
 
 def bmr_kcal(user: User | None, kg: float | None) -> int | None:

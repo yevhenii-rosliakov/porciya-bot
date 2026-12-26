@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import html
+from dataclasses import dataclass
 from datetime import date
 
 from .db.models import User, WeightEntry
 from .db.stats import DayTotals, WeekStats
 from .i18n import raw, t
+from .leaderboard import Standing
 from .profile import Targets, WeightChange, WeightTrend
 
 
@@ -65,7 +67,10 @@ def format_today(name: str, totals: DayTotals, lang: str, target: Targets | None
     else:
         lines.append(t("today.no_target", lang))
     if totals.source == "summary":
-        lines.append(t("today.source_summary", lang))
+        if totals.after_summary:
+            lines.append(t("today.source_summary_plus", lang, count=totals.after_summary))
+        else:
+            lines.append(t("today.source_summary", lang))
     return "\n".join(lines)
 
 
@@ -129,6 +134,8 @@ def format_week(
             lines.append(t("week.fiber", lang, fiber=week.avg("fiber_g")))
     elif logged:
         lines.append(t("week.no_complete_days", lang, logged=len(logged)))
+    if week.avg_score is not None:
+        lines.append(t("week.score", lang, score=week.avg_score, junk=week.junk_meals))
     if week.workouts:
         lines.append(t("week.workouts", lang, count=week.workouts, kcal=week.burned_kcal))
     trend_line = format_trend(trend, lang)
@@ -141,6 +148,53 @@ def format_week(
     elif gap is not None:
         lines.append(t("week.photo_gap_ok", lang, meals=week.checked_meals))
     return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class DigestRow:
+    """One person's day in the evening digest."""
+
+    name: str
+    totals: DayTotals
+    target: Targets | None
+
+
+def format_digest(rows: list[DigestRow], day: date, lang: str) -> str:
+    lines = [t("digest.header", lang, date=day.strftime("%d.%m")), ""]
+    for r in rows:
+        kcal, protein = r.totals.kcal, r.totals.protein_g
+        parts = [
+            t("digest.kcal_target", lang, kcal=kcal, target=r.target.kcal)
+            if r.target
+            else t("digest.kcal", lang, kcal=kcal),
+            t("digest.protein_target", lang, protein=protein, target=r.target.protein_g)
+            if r.target and r.target.protein_g
+            else t("digest.protein", lang, protein=protein),
+        ]
+        lines.append(t("digest.row", lang, name=esc(r.name), numbers=" · ".join(parts)))
+    return "\n".join(lines)
+
+
+def format_top(standings: list[Standing], lang: str) -> str:
+    if not standings:
+        return t("top.nothing", lang)
+    medals = ["🥇", "🥈", "🥉"]
+    lines = [t("top.header", lang), ""]
+    for i, s in enumerate(standings):
+        lines.append(
+            t(
+                "top.row",
+                lang,
+                place=medals[i] if i < len(medals) else f"{i + 1}.",
+                name=esc(s.name),
+                complete=s.complete_days,
+                protein="—" if s.protein_days is None else s.protein_days,
+                score="—" if s.avg_score is None else s.avg_score,
+                junk=s.junk_meals,
+                workouts=s.workouts,
+            )
+        )
+    return "\n".join([*lines, "", t("top.legend", lang)])
 
 
 def fmt_kg(kg: float) -> str:
@@ -158,11 +212,17 @@ def format_weight(
     prev_date: date | None,
     lang: str,
     trend: WeightTrend | None = None,
+    replaced_kg: float | None = None,
 ) -> str:
+    """``replaced_kg``: today's earlier weigh-in that this one replaced."""
+    replaced = (
+        [t("weight.replaced", lang, kg=fmt_kg(replaced_kg))] if replaced_kg is not None else []
+    )
     if change.prev_kg is None or change.delta_prev is None or change.pct_prev is None:
-        return t("weight.first", lang, kg=fmt_kg(change.kg))
+        return "\n".join([t("weight.first", lang, kg=fmt_kg(change.kg)), *replaced])
     direction = "lost" if change.delta_prev < 0 else "gained" if change.delta_prev > 0 else "same"
     lines = [
+        *replaced,
         t("weight.current", lang, kg=fmt_kg(change.kg)),
         t(
             f"weight.vs_prev_{direction}",
@@ -215,6 +275,8 @@ def format_profile(
         weight=weight,
     )
     extra = [line for line in (format_trend(trend, lang),) if line]
+    if user and user.timezone:
+        extra.append(t("profile.timezone", lang, timezone=esc(user.timezone)))
     if target is not None:
         extra.append(
             t(

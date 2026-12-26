@@ -10,13 +10,14 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from aiogram import Bot
 from aiogram.enums import ChatAction, ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyParameters
+from aiohttp import ClientError
 
 from .analyzer import (
     SUPPORTED_MEDIA_TYPES,
@@ -31,15 +32,18 @@ from .analyzer import (
     MealReview,
     ReviewResult,
 )
+from .backdate import split_backdate
 from .config import Settings
 from .db import repo, stats
-from .db.models import Activity, Meal, utcnow
+from .db.models import Activity, DailySummary, Meal, utcnow
 from .db.repo import Database
 from .i18n import t
+from .images import shrink
 from .maintenance import observed_maintenance
 from .meal_buffer import BufferedMeal
 from .profile import profile_payload
-from .ratelimit import Quota, Verdict
+from .ratelimit import REVISION, Quota, Verdict
+from .split import split_html
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +82,8 @@ class _MealState:
     reply_message_id: int | None
     updated: float
     activity_id: int | None = None
+    # The day whose summary this photo message stored.
+    summary_day: date | None = None
 
 
 class MealPipeline:
@@ -96,6 +102,10 @@ class MealPipeline:
         self.quota = quota
         self._locks: dict[str, asyncio.Lock] = {}
         self._state: dict[str, _MealState] = {}
+        # One big image at a time: decoding several at once could run the pod out of memory.
+        self._shrinking = asyncio.Lock()
+        # Over-long messages: (chat, first part's id) → the ids of the other parts.
+        self._tails: dict[tuple[int, int], list[int]] = {}
 
     # ------------------------------------------------------------------ helpers
 
@@ -110,7 +120,27 @@ class MealPipeline:
     async def send_html(
         self, chat_id: int, text: str, *, reply_to: int | None = None, edit_id: int | None = None
     ) -> int | None:
-        """Send (or edit) an HTML message; falls back to plain text if Telegram rejects HTML."""
+        """Send (or edit) an HTML message, as several messages if it's over Telegram's limit.
+
+        The first one is the edit or the reply, and its id is returned (None if it failed)."""
+        first, *rest = split_html(text)
+        message_id = await self._send_one(chat_id, first, reply_to=reply_to, edit_id=edit_id)
+        if edit_id is not None:
+            # What followed the message before the edit is out of date now.
+            for old in self._tails.pop((chat_id, edit_id), []):
+                with contextlib.suppress(TelegramAPIError):
+                    await self.bot.delete_message(chat_id, old)
+        if message_id is None:
+            return None
+        sent = [await self._send_one(chat_id, part) for part in rest]
+        if tail := [mid for mid in sent if mid is not None]:
+            self._tails[chat_id, message_id] = tail
+        return message_id
+
+    async def _send_one(
+        self, chat_id: int, text: str, *, reply_to: int | None = None, edit_id: int | None = None
+    ) -> int | None:
+        """One message; falls back to plain text if Telegram rejects the HTML."""
 
         async def attempt(body: str, parse_mode: ParseMode | None) -> int:
             if edit_id is not None:
@@ -169,13 +199,16 @@ class MealPipeline:
             if buf is None:
                 continue
             data = buf.read()
+            media_type = item.media_type
             if len(data) > MAX_IMAGE_BYTES:
-                log.info("image too large, skipped", extra={"chat_id": meal.chat_id})
-                skipped = "errors.image_too_large"
-                continue
-            images.append(
-                ImageData(base64.standard_b64encode(data).decode("ascii"), item.media_type)
-            )
+                async with self._shrinking:
+                    smaller = await asyncio.to_thread(shrink, data, MAX_IMAGE_BYTES)
+                if smaller is None:
+                    log.info("image too large, skipped", extra={"chat_id": meal.chat_id})
+                    skipped = "errors.image_too_large"
+                    continue
+                data, media_type = smaller, "image/jpeg"
+            images.append(ImageData(base64.standard_b64encode(data).decode("ascii"), media_type))
         return images, skipped
 
     async def user_language(self, user_id: int) -> str:
@@ -191,12 +224,6 @@ class MealPipeline:
             return t("errors.daily_cap", lang)
         key = "errors.rate_limited" if kind == "meal" else "errors.chat_rate_limited"
         return t(key, lang, limit=self.settings.rate_limit_per_hour)
-
-    def summary_day(self, now_local: datetime):
-        day = now_local.date()
-        if now_local.hour < self.settings.summary_cutoff_hour:
-            day -= timedelta(days=1)
-        return day
 
     # ------------------------------------------------------------------ main entry
 
@@ -214,8 +241,14 @@ class MealPipeline:
         prev = self._state.get(meal.token)
         reply_to = meal.first_message_id
 
+        yesterday_at, caption = split_backdate(meal.captions)
+
+        # A follow-up photo to a meal that was already analysed doesn't use up the user's
+        # hourly limit. (After a refused or failed first pass there's no state, so the
+        # follow-up is that meal's one normal use.)
+        kind = "meal" if prev is None else REVISION
         refused = await self.limit_reply(
-            await self.quota.take(meal.user_id, chat_id, "meal"), "meal", lang
+            await self.quota.take(meal.user_id, chat_id, kind), "meal", lang
         )
         if refused:
             await self.send_html(chat_id, refused, reply_to=reply_to)
@@ -228,20 +261,23 @@ class MealPipeline:
         if meal.items:
             try:
                 images, skipped = await self._download(meal)
-            except TelegramAPIError:
+            except TelegramAPIError, ClientError, TimeoutError:
+                # aiogram lets the file server's HTTP errors and timeouts through as they are.
                 log.warning("photo download failed", extra={"chat_id": chat_id})
+                await self.quota.give_back(meal.user_id, chat_id, kind)
                 await self.send_html(chat_id, t("errors.download", lang), reply_to=reply_to)
                 return
             if not images:
+                await self.quota.give_back(meal.user_id, chat_id, kind)
                 await self.send_html(
                     chat_id, t(skipped or "errors.unsupported_image", lang), reply_to=reply_to
                 )
                 return
-        elif not meal.caption:
+        elif not caption:
+            await self.quota.give_back(meal.user_id, chat_id, kind)
             return
 
         now_utc = utcnow()
-        now_local = now_utc.replace(tzinfo=UTC).astimezone(s.tz)
         # A revision replaces whatever the earlier pass stored (a meal or a workout).
         replaced_id = prev.meal_id if prev else None
         replaced_activity_id = prev.activity_id if prev else None
@@ -255,11 +291,17 @@ class MealPipeline:
                 username=meal.username,
             )
             lang = user.language or s.default_language
+            clock = s.clock_for(user.timezone)
+            # When it was eaten (or done), and the day it counts for.
+            event_at, day = now_utc, clock.day_of(now_utc)
+            if yesterday_at is not None:
+                day -= timedelta(days=1)
+                event_at = clock.at(day, yesterday_at)
             before = await stats.daily_totals(
                 session,
                 user.id,
-                now_local.date(),
-                s.tz,
+                day,
+                clock,
                 exclude_meal_id=replaced_id,
                 exclude_activity_id=replaced_activity_id,
             )
@@ -271,7 +313,7 @@ class MealPipeline:
                 burned_today=before.burned_kcal,
                 eatback=s.workout_eatback,
                 observed_maintenance=await observed_maintenance(
-                    session, user, entries, now_local.date(), s.tz, s.workout_eatback
+                    session, user, entries, day, clock, s.workout_eatback
                 ),
             )
             previous = (
@@ -281,7 +323,7 @@ class MealPipeline:
                     now_utc - timedelta(minutes=s.resend_window_minutes),
                     exclude_id=replaced_id,
                 )
-                if s.resend_window_minutes
+                if s.resend_window_minutes and yesterday_at is None
                 else None
             )
             await session.commit()
@@ -289,8 +331,9 @@ class MealPipeline:
         ctx = MealContext(
             language=t("language_name", lang),
             first_name=meal.first_name,
-            local_time=now_local.strftime("%Y-%m-%d %H:%M (%A)"),
-            caption=meal.caption,
+            local_time=clock.local(event_at).strftime("%Y-%m-%d %H:%M (%A)"),
+            caption=caption,
+            for_yesterday=yesterday_at is not None,
             today_before={
                 "kcal": before.kcal,
                 "protein_g": before.protein_g,
@@ -326,14 +369,15 @@ class MealPipeline:
         )
 
         try:
-            outcome = await self._analyze(images, ctx, now_local, lang, previous_meal)
+            outcome = await self._analyze(images, ctx, day, lang, previous_meal)
         except AnalyzerError as e:
             log.error("analysis failed", extra={"chat_id": chat_id, "err": str(e)})
+            await self.quota.give_back(meal.user_id, chat_id, kind)
             await self.send_html(chat_id, t("errors.api", lang), reply_to=reply_to)
             return
 
         edit_id = prev.reply_message_id if prev else None
-        prev_meal_id = prev.meal_id if prev else None
+        summary_day = prev.summary_day if prev else None
         result = outcome.result
         if result is None or not result.ok:
             # Nothing to store: a short reply, an unreadable screenshot, or a review that
@@ -343,7 +387,7 @@ class MealPipeline:
                 chat_id, text or t("errors.unparsed", lang), reply_to=reply_to, edit_id=edit_id
             )
             self._state[meal.token] = _MealState(
-                prev_meal_id, reply_id, time.monotonic(), replaced_activity_id
+                replaced_id, reply_id, time.monotonic(), replaced_activity_id, summary_day
             )
             log.info(
                 "meal processed",
@@ -355,6 +399,8 @@ class MealPipeline:
         weight_g = 0  # grams logged in the app, shown above the macro lines
         stored_meal_id: int | None = None
         stored_activity_id: int | None = None
+        # What was stored, as (model, primary key), to save the reply's message id on it.
+        stored: tuple[type[Meal | Activity | DailySummary], Any] | None = None
         numbers: dict[str, int] | None = outcome.macros.as_dict() if outcome.macros else None
         async with self.db.session() as session:
             if replaced_id:
@@ -364,13 +410,20 @@ class MealPipeline:
             if isinstance(review, MealReview):
                 # The same meal resent with corrections replaces the earlier one (and keeps
                 # its time) instead of being counted twice.
-                eaten_at = now_utc
+                eaten_at, logged_at = event_at, now_utc
                 if review.same_meal_as_previous and previous is not None:
                     await repo.delete_meal(session, previous.id)
                     eaten_at = previous.eaten_at
+                    # A day summary posted in between already has this meal in it.
+                    logged_at = previous.logged_at or previous.eaten_at
                 # The screenshot is for some other food: its numbers don't describe this
                 # plate, so the photo estimate is stored instead.
                 mismatch = review.screenshot_matches_photo == "mismatch"
+                if summary_day is not None and not mismatch:
+                    # The first pass took this meal's screenshot for a whole day's totals.
+                    # On a mismatch it really was the day's, so that summary stays.
+                    await repo.delete_daily_summary(session, meal.user_id, summary_day)
+                    summary_day = None
                 numbers = {
                     "kcal": review.kcal,
                     "protein_g": review.protein_g,
@@ -389,10 +442,19 @@ class MealPipeline:
                     outcome.macros is not None
                     or (outcome.had_screenshot and review.macros_from == "screenshot")
                 )
+                # The app's entry pasted as text: trusted like a screenshot.
+                from_text_log = (
+                    not from_screenshot
+                    and not mismatch
+                    and bool(caption)
+                    and review.macros_from == "text_log"
+                )
                 from_menu = outcome.had_menu and review.macros_from == "menu"
                 macros_source = (
                     "screenshot"
                     if from_screenshot
+                    else "text_log"
+                    if from_text_log
                     else "menu"
                     if from_menu
                     else "estimate"
@@ -401,6 +463,8 @@ class MealPipeline:
                 )
                 if from_screenshot:
                     weight_g = outcome.macros.weight_g if outcome.macros else review.logged_weight_g
+                elif from_text_log:
+                    weight_g = review.logged_weight_g
                 row = await repo.add_meal(
                     session,
                     Meal(
@@ -409,6 +473,7 @@ class MealPipeline:
                         message_id=meal.first_message_id,
                         source_message_ids=",".join(str(m) for m in meal.message_ids),
                         eaten_at=eaten_at,
+                        logged_at=logged_at,
                         dish=review.dish[:256],
                         **numbers,
                         macros_source=macros_source,
@@ -420,16 +485,22 @@ class MealPipeline:
                     ),
                 )
                 stored_meal_id = row.id
+                stored = (Meal, row.id)
             elif isinstance(review, DayReview) and outcome.macros is not None:
+                summary_day = day
                 await repo.upsert_daily_summary(
                     session,
                     user_id=meal.user_id,
-                    day=self.summary_day(now_local),
+                    day=summary_day,
                     **outcome.macros.as_dict(),
                     burned_kcal=outcome.macros.burned_kcal,
                     fiber_g=outcome.macros.fiber_g,
                     source="screenshot",
+                    recorded_at=now_utc,
+                    chat_id=chat_id,
+                    source_message_ids=",".join(str(m) for m in meal.message_ids),
                 )
+                stored = (DailySummary, (meal.user_id, summary_day))
             elif isinstance(review, ActivityReview) and outcome.activity is not None:
                 numbers = None
                 done = await repo.add_activity(
@@ -439,13 +510,15 @@ class MealPipeline:
                         chat_id=chat_id,
                         message_id=meal.first_message_id,
                         source_message_ids=",".join(str(m) for m in meal.message_ids),
-                        done_at=now_utc,
+                        done_at=event_at,
+                        logged_at=now_utc,
                         description=outcome.activity.description[:256],
                         minutes=outcome.activity.minutes,
                         kcal_burned=outcome.activity.kcal_burned,
                     ),
                 )
                 stored_activity_id = done.id
+                stored = (Activity, done.id)
             assert review is not None
             await repo.add_joke(session, meal.user_id, review.joke)
             await session.commit()
@@ -468,19 +541,20 @@ class MealPipeline:
             )
             if numbers.get("alcohol_g"):
                 text += "\n" + t("alcohol_line", lang, alcohol=numbers["alcohol_g"])
+        if yesterday_at is not None:
+            when = f"{day:%d.%m}"
+            if not isinstance(review, DayReview):
+                when += f", {yesterday_at:%H:%M}"
+            text += "\n\n" + t("backdated_line", lang, when=when)
         reply_id = await self.send_html(chat_id, text, reply_to=reply_to, edit_id=edit_id)
-        if reply_id and (stored_meal_id or stored_activity_id):
+        if reply_id and stored:
             async with self.db.session() as session:
-                row = (
-                    await session.get(Meal, stored_meal_id)
-                    if stored_meal_id
-                    else await session.get(Activity, stored_activity_id)
-                )
+                row = await session.get(*stored)
                 if row is not None:
                     row.reply_message_id = reply_id
                     await session.commit()
         self._state[meal.token] = _MealState(
-            stored_meal_id, reply_id, time.monotonic(), stored_activity_id
+            stored_meal_id, reply_id, time.monotonic(), stored_activity_id, summary_day
         )
         log.info(
             "meal processed",
@@ -498,7 +572,7 @@ class MealPipeline:
         self,
         images: list[ImageData],
         ctx: MealContext,
-        now_local: datetime,
+        day: date,
         lang: str,
         previous_meal: dict[str, Any] | None = None,
     ) -> _Outcome:
@@ -508,13 +582,13 @@ class MealPipeline:
         if not images:
             ctx.previous_meal = previous_meal
             return _Outcome("meal", await self.analyzer.review([], ctx))
-        return await self._analyze_images(images, ctx, now_local, lang, previous_meal)
+        return await self._analyze_images(images, ctx, day, lang, previous_meal)
 
     async def _analyze_images(
         self,
         images: list[ImageData],
         ctx: MealContext,
-        now_local: datetime,
+        day: date,
         lang: str,
         previous_meal: dict[str, Any] | None,
     ) -> _Outcome:
@@ -532,7 +606,7 @@ class MealPipeline:
                 if role in ("day_screenshot", "other"):
                     log.info("image relabelled as meal screenshot", extra={"was": role})
                     roles[i] = "meal_screenshot"
-        outcome = await self._route(images, roles, ctx, now_local, lang, previous_meal)
+        outcome = await self._route(images, roles, ctx, day, lang, previous_meal)
         outcome.roles = [roles[i] for i in range(len(images))]
         return outcome
 
@@ -541,7 +615,7 @@ class MealPipeline:
         images: list[ImageData],
         roles: dict[int, str],
         ctx: MealContext,
-        now_local: datetime,
+        day: date,
         lang: str,
         previous_meal: dict[str, Any] | None,
     ) -> _Outcome:
@@ -581,7 +655,7 @@ class MealPipeline:
                 "fiber_g": macros.fiber_g,
                 "burned_kcal": macros.burned_kcal,
             }
-            ctx.summary_date = self.summary_day(now_local).isoformat()
+            ctx.summary_date = day.isoformat()
             result = await self.analyzer.summarize_day(day_screens, ctx)
             return _Outcome("daily_summary", result, macros, had_screenshot=True)
 

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -53,6 +54,10 @@ class User(Base):
     # Also read off ``about``: "none" | "pregnant" | "breastfeeding" | "medical". Anything
     # but "none" turns off the deficit and the protein upsell. NULL = not read yet.
     special_condition: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Shown in the evening digest and the weekly recap (/remind on, /remind off).
+    reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    # IANA name (/tz) for this person's day boundaries; NULL: the bot's TIMEZONE.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -73,6 +78,9 @@ class Meal(Base):
     # The bot's review message, so a revision can edit it.
     reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     eaten_at: Mapped[datetime] = mapped_column(DateTime)
+    # When it was posted, if that isn't ``eaten_at`` (a meal logged for yesterday). NULL:
+    # the same moment.
+    logged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     dish: Mapped[str] = mapped_column(String(256), default="")
     kcal: Mapped[int] = mapped_column(Integer, default=0)
     protein_g: Mapped[int] = mapped_column(Integer, default=0)
@@ -84,7 +92,8 @@ class Meal(Base):
     # "main" | "snack" | "drink" | "dessert": each is scored on its own scale. NULL for
     # meals stored before the type existed.
     meal_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    # "screenshot" | "menu" | "estimate" (photo) | "text" (described in words, /eat)
+    # "screenshot" | "text_log" (app entry pasted as text) | "menu" |
+    # "estimate" (photo) | "text" (described in words, /eat)
     macros_source: Mapped[str] = mapped_column(String(16), default="estimate")
     # Claude's own estimate from the photo, kept even when the numbers came from a
     # screenshot, to see how far logged numbers drift from what's on the plate.
@@ -110,6 +119,13 @@ class DailySummary(Base):
     # Calories burned by exercise, when the day screenshot shows them.
     burned_kcal: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(String(16), default="screenshot")
+    # Entries logged after this moment are added on top of the summary. NULL (rows from
+    # before the column existed): the summary overrides the whole day.
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Where it was posted and the bot's reply, so /undo can find it (as for meals).
+    chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    source_message_ids: Mapped[str] = mapped_column(String(256), default="", server_default="")
+    reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class Activity(Base):
@@ -125,6 +141,8 @@ class Activity(Base):
     source_message_ids: Mapped[str] = mapped_column(String(256), default="")
     reply_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     done_at: Mapped[datetime] = mapped_column(DateTime)
+    # As for meals: when it was posted, if that isn't ``done_at``.
+    logged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     description: Mapped[str] = mapped_column(String(256), default="")
     minutes: Mapped[int] = mapped_column(Integer, default=0)
     kcal_burned: Mapped[int] = mapped_column(Integer, default=0)
@@ -160,6 +178,18 @@ class ChatAnnouncement(Base):
     announced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ScheduledPost(Base):
+    """The last day each scheduled post was handled for (posted, or found nothing to post)."""
+
+    __tablename__ = "scheduled_posts"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    # "digest" | "recap"
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    day: Mapped[date] = mapped_column(Date)
+    handled_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class UsageEvent(Base):
     """One paid analysis (a meal or a chat reply): backs the per-user hourly limit and the
     daily cap, so neither resets when the bot restarts. Pruned after a couple of days."""
@@ -173,6 +203,6 @@ class UsageEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger)
     chat_id: Mapped[int] = mapped_column(BigInteger)
-    # "meal" | "chat"
+    # "meal" | "chat" | "meal_rev" (a meal re-analysed after a follow-up photo) | "recap"
     kind: Mapped[str] = mapped_column(String(8))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

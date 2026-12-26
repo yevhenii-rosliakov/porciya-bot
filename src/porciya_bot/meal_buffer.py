@@ -88,13 +88,18 @@ class BufferedMeal:
         return ids
 
     @property
-    def caption(self) -> str:
+    def captions(self) -> list[str]:
+        """The description or the photos' captions, without repeats."""
         seen: list[str] = [self.text.strip()] if self.text.strip() else []
         for i in self.items:
             c = (i.caption or "").strip()
             if c and c not in seen:
                 seen.append(c)
-        return "\n".join(seen)
+        return seen
+
+    @property
+    def caption(self) -> str:
+        return "\n".join(self.captions)
 
     def media_groups(self) -> set[str]:
         return {i.media_group_id for i in self.items if i.media_group_id}
@@ -188,10 +193,24 @@ class MealBuffer:
         while self._timers or self._inflight:
             await asyncio.gather(*self._timers.values(), *self._inflight, return_exceptions=True)
 
-    async def aclose(self) -> None:
-        for task in [*self._timers.values(), *self._inflight]:
+    async def aclose(self, grace: float = 60.0) -> None:
+        """Shut down without losing meals: emit the ones still waiting for more photos and
+        let everything in flight finish, for at most ``grace`` seconds."""
+        deadline = time.monotonic() + grace
+        while self._pending or self._inflight:
+            for key in list(self._pending):
+                self._cancel_timer(key)
+                self._emit_now(self._pending.pop(key))
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            await asyncio.wait(self._inflight, timeout=left)
+        unfinished = [*self._timers.values(), *self._inflight]
+        if unfinished:
+            log.warning("meals dropped on shutdown", extra={"count": len(self._inflight)})
+        for task in unfinished:
             task.cancel()
-        await asyncio.gather(*self._timers.values(), *self._inflight, return_exceptions=True)
+        await asyncio.gather(*unfinished, return_exceptions=True)
         self._timers.clear()
         self._inflight.clear()
 

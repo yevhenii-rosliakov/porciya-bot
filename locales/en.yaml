@@ -13,9 +13,11 @@ help:
     • Just a screenshot counts too. Just a photo, I'll eyeball it.
     • Send a workout screenshot (gym, cardio) and I'll count the calories burned.
     • At a restaurant, send the dish + a photo of the menu with it, and I'll use its ingredients and weight.
-    • Send a screenshot of the whole day's totals and it replaces the sum of the meals for that day.
+    • Send a screenshot of the whole day's totals and it replaces what you logged before it; anything logged later is added on top.
     • No photo: <code>/eat two eggs, buttered toast, latte</code> and I'll estimate it from the description.
+    • Forgot to log something yesterday? Start with "yesterday": <code>/eat yesterday 19:30 borscht</code>, or the same in a photo's caption (without a time it's noon).
     • Got the portion wrong? Reply to my review: "it was half", "it's 450 kcal" and I'll recount.
+    • The same goes for workouts: "it was 40 minutes", "burned 300".
     • Logged the wrong thing? /undo as a reply to my review (or just /undo for your last entry).
     • Reply to my messages or mention me with @ and I'll answer.
 
@@ -25,13 +27,16 @@ help:
     /sex m or /sex f — sex (to compute your calorie needs)
     /activity desk job, gym 3×/week — your daily activity
     /about want to lose 10 kg — goals, restrictions, anything
-    /weight 102 — log your weight (I'll show what you lost or gained)
+    /weight 102 — log your weight (I'll show what you lost or gained); got it wrong? Send it again, or <code>/weight -</code>
+    /tz Europe/Kyiv — your timezone, if you don't live on the bot's time
     /profile — what I know about you
     To clear a field: <code>/about -</code>, <code>/height -</code> etc.
 
     <b>Commands:</b>
     /today — what you ate today and what's left
     /week — your week
+    /top — how everyone in this chat did over 7 days (no weights)
+    /remind off — leave me out of the evening and weekly posts (/remind on to come back)
     /lang uk or /lang en — language
     /chatid — this chat's ID
     /forgetme — delete all my data
@@ -48,6 +53,7 @@ today:
   burned_counted: "🔥 Burned {kcal} kcal · {counted} added to your budget"
   alcohol: "🍺 Alcohol: {alcohol} g"
   source_summary: "📝 From the day-summary screenshot"
+  source_summary_plus: "📝 From the day-summary screenshot + entries logged after it ({count})"
   target_left: "🎯 Target ≈ {target} kcal · <b>{left}</b> left"
   target_over: "🎯 Target ≈ {target} kcal · <b>{over}</b> over 🐷"
   protein: "🥩 Protein: {protein} of {target} g"
@@ -67,17 +73,45 @@ week:
   fiber_target: "🥦 Average fibre: {fiber} of {target} g a day"
   vs_target_over: "🎯 That's {diff} kcal over your target ({target})"
   vs_target_under: "🎯 That's {diff} kcal under your target ({target})"
+  score: "⭐ Average meal score: {score}/10 · junk meals: {junk}"
   workouts: "🏋️ Workouts: {count} · {kcal} kcal burned"
   photo_gap_more: "📸 The photos show <b>{pct}%</b> more food than your app says on average (meals: {meals}). Weigh it honestly 😏"
   photo_gap_less: "📸 The photos show {pct}% less food than you logged (meals: {meals}). Playing it safe?"
   photo_gap_ok: "📸 What you log matches the photos (meals: {meals}) 👌"
 
+top:
+  nothing: "📭 Nobody logged anything here in the last 7 days. Everyone on a diet, or everyone hiding? 👀"
+  header: "🏆 <b>How everyone did: the last 7 days</b>"
+  row: "{place} <b>{name}</b>\n📅 {complete} · 🥩 {protein} · ⭐ {score} · 🍟 {junk} · 🏋️ {workouts}"
+  legend: "<i>📅 complete days · 🥩 days with enough protein · ⭐ average meal score · 🍟 junk meals · 🏋️ workouts</i>"
+
+digest:
+  header: "🌙 <b>{date}: who ate how much</b>"
+  row: "• <b>{name}</b> — {numbers}"
+  kcal: "{kcal} kcal"
+  kcal_target: "{kcal} of {target} kcal"
+  protein: "P {protein} g"
+  protein_target: "P {protein} of {target} g"
+
+recap:
+  stale_weight: "⚖️ No weigh-in for over a week: {names}. The scales miss you — /weight 102"
+
+remind:
+  usage: "The evening digest and the weekly table in the group: <code>/remind off</code> leaves you out, <code>/remind on</code> brings you back."
+  "on": "🔔 OK, you're back in the evening digest and the weekly table."
+  "off": "🔕 OK, you won't be in the evening digest or the weekly table. To come back: <code>/remind on</code>"
+
 eat:
-  usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>"
+  usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>\nForgot it yesterday: <code>/eat yesterday 19:30 borscht</code>"
+
+# A caption or /eat text starting with one of these is logged for yesterday.
+backdate:
+  words: ["yesterday"]
 
 undo:
   meal: "🗑 Removed: {dish} ({kcal} kcal). As if you never ate it."
   activity: "🗑 Removed the workout: {what} ({kcal} kcal burned)."
+  summary: "🗑 Removed the day summary for {date} ({kcal} kcal). That day is counted from its logged meals again."
   nothing: "🤷 Nothing to remove. /undo as a reply to my review removes that exact meal."
   not_yours: "🙅 That's not your meal. Only the person who ate it can remove it."
 
@@ -89,6 +123,7 @@ commands:
   help: "Help"
   today: "What I ate today"
   week: "My week"
+  top: "How everyone did this week"
   eat: "Log food without a photo: /eat …"
   undo: "Remove my last entry"
   weight: "Log weight: /weight 102"
@@ -98,6 +133,8 @@ commands:
   sex: "Sex: /sex m or /sex f"
   activity: "Daily activity"
   about: "Tell about yourself"
+  tz: "My timezone: /tz Europe/Kyiv"
+  remind: "Include me in the digests: on / off"
   lang: "Language: /lang uk or /lang en"
   chatid: "Chat ID"
   forgetme: "Delete my data"
@@ -132,7 +169,9 @@ profile:
   goal_maintain: "maintenance"
   saved: "✍️ Saved. I'll remember."
   cleared: "🧽 Cleared."
-  age_usage: "Send your age as a number: <code>/age 32</code>"
+  timezone: "🕒 Timezone: {timezone}"
+  timezone_usage: "Send your timezone: <code>/tz Europe/Kyiv</code>. I'll count your days by it.\nClear (back to the bot's time): <code>/tz -</code>"
+  age_usage: "Send your age as a number: <code>/age 32</code>\nClear: <code>/age -</code>"
   age_adult_only: "🔞 This bot is for adults (18+): its calorie and protein targets are adult formulas. For teenagers, work them out with a doctor."
   height_cm_usage: "Send your height in cm: <code>/height 180</code>\nClear: <code>/height -</code>"
   sex_usage: "Send your sex: <code>/sex m</code> or <code>/sex f</code>. I need it to compute your calorie needs.\nClear: <code>/sex -</code>"
@@ -140,7 +179,10 @@ profile:
   about_usage: "Tell me about yourself (goals, restrictions, anything): <code>/about want to lose 10 kg, no pork</code>\nClear: <code>/about -</code>"
 
 weight:
-  usage: "Send your weight in kg: <code>/weight 102</code> or <code>/weight 101.5</code>"
+  usage: "Send your weight in kg: <code>/weight 102</code> or <code>/weight 101.5</code>\nDelete the last weigh-in: <code>/weight -</code>"
+  replaced: "✏️ Replaced today's weigh-in (it was {kg} kg)."
+  deleted: "🗑 Deleted the weigh-in: {kg} kg on {date}."
+  nothing: "🤷 There are no weigh-ins to delete."
   first: "⚖️ Saved: <b>{kg} kg</b>. Now there's something to compare with."
   current: "⚖️ <b>{kg} kg</b>"
   vs_prev_lost: "📉 Since the last weigh-in ({prev} kg, {date}): <b>{delta} kg ({pct}%)</b>"
@@ -156,7 +198,11 @@ weight_line: "Portion weight: <b>{grams} g</b>"
 macros_line: "Protein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
 # Added under the macro lines only when the meal has alcohol.
 alcohol_line: "Alcohol: <b>{alcohol} g</b>"
+# Appended when something is logged for yesterday.
+backdated_line: "📅 Logged for yesterday: <b>{when}</b>"
 # Appended when a reply corrects a stored meal.
+activity_corrected_line: "✏️ Burned: was {old} → now <b>{kcal} kcal</b>"
+activity_corrected_minutes: " · {minutes} min"
 corrected_line: "✏️ Was {old} → now <b>{kcal} kcal</b>\nProtein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
 
 whatsnew:
@@ -170,7 +216,7 @@ errors:
   unreadable_screenshot: "🔍 Can't read the numbers on the screenshot. Send a clearer one where the kcal are visible."
   rate_limited: "⏳ Whoa, that's the hourly meal limit ({limit})! Give me (and your stomach) a break."
   unsupported_image: "🖼 I can't read this image format (HEIC etc.). Send it as a regular photo, not as a file, and Telegram will convert it."
-  image_too_large: "🐘 The image is too big (over 5 MB). Send it as a regular photo, not as a file."
+  image_too_large: "🐘 The image is too big (over 5 MB) and I couldn't shrink it. Send it as a regular photo, not as a file."
   daily_cap: "🧯 I've used up today's review limit for the whole chat. We'll carry on tomorrow; count it yourself for now."
   download: "📥 Couldn't download the photo. Try again."
   chat_api: "🔌 My brain is temporarily offline. Write again a bit later."

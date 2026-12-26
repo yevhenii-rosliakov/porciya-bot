@@ -125,6 +125,47 @@ async def test_photo_and_screenshot_store_logged_numbers(db, settings, fake_bot)
     )
 
 
+TEXT_LOG = "Каша пшенична на воді\n132.5x 1 г 140 ккал\nБуряк варений\n194х 1 г 65 ккал"
+
+
+async def test_app_log_pasted_as_text_is_trusted(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo")),
+            text_response(
+                review_json(kcal=205, estimated_kcal=0, macros_from="text_log", logged_weight_g=327)
+            ),
+        ],
+    )
+    m = meal(10)
+    m.items = [PhotoItem("f10", 10, caption=TEXT_LOG)]
+    await p.process(m)
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert "140 ккал" in last_prompt(client)
+    assert (row.kcal, row.macros_source, row.estimated_kcal) == (205, "text_log", None)
+    assert "327" in fake_bot.sent[0]["text"]
+
+
+async def test_text_log_source_needs_a_caption(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(classify_json("food_photo")),
+            text_response(review_json(macros_from="text_log")),
+        ],
+    )
+    await p.process(meal(10))
+    async with db.session() as s:
+        row = (await s.execute(select(Meal))).scalar_one()
+    assert row.macros_source == "estimate"
+
+
 async def test_screenshot_mislabelled_next_to_a_food_photo_is_kept(
     db, settings, fake_bot, caplog
 ) -> None:

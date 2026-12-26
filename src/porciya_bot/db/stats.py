@@ -2,11 +2,13 @@
 
 Data volumes are tiny (a group of friends), so we fetch a day's rows and aggregate in
 Python. That keeps "local day" logic correct for any timezone without SQL date tricks.
+When a day starts is up to the ``DayClock`` (see clock.py).
 
-Rule: if a user posted a daily summary screenshot for a day, it overrides the sum of meals
-for that day. Calories burned are the sum of logged workouts, unless the summary
-screenshot shows a burned total of its own; the same for fibre. Alcohol always comes from
-the meals (day screenshots don't show it).
+Rule: if a user posted a daily summary screenshot for a day, it replaces the sum of the
+meals logged before it; meals and workouts logged after it are added on top. Calories
+burned are the sum of logged workouts, unless the summary screenshot shows a burned total
+of its own (then: that total plus the later workouts); the same for fibre. Alcohol always
+comes from the meals (day screenshots don't show it).
 
 A day with one logged snack isn't a day of eating: averages and the maintenance estimate
 use only complete days (see ``DayTotals.is_complete``).
@@ -14,35 +16,16 @@ use only complete days (see ``DayTotals.is_complete``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..clock import DayClock
 from . import repo
 from .models import Activity, DailySummary, Meal
-
-# --- time helpers --------------------------------------------------------------------------
-
-
-def to_utc_naive(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt
-    return dt.astimezone(UTC).replace(tzinfo=None)
-
-
-def local_date(dt_utc_naive: datetime, tz: ZoneInfo) -> date:
-    return dt_utc_naive.replace(tzinfo=UTC).astimezone(tz).date()
-
-
-def day_bounds_utc(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
-    """[start, end) of a local day, as naive UTC datetimes (handles DST)."""
-    start = datetime.combine(day, time.min, tzinfo=tz)
-    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
-    return to_utc_naive(start), to_utc_naive(end)
-
 
 # A day without a summary screenshot counts as complete with at least this many meals...
 MIN_MEALS_FOR_COMPLETE_DAY = 2
@@ -67,6 +50,8 @@ class DayTotals:
     # profile.targets).
     burned_kcal: int = 0
     activities: int = 0
+    # Meals and workouts logged after the day's summary and added on top of it.
+    after_summary: int = 0
 
     def add_meal(self, m: Meal) -> None:
         self.kcal += m.kcal
@@ -89,68 +74,83 @@ class DayTotals:
             return False
         return bmr is None or self.kcal >= bmr * MIN_COMPLETE_DAY_BMR_SHARE
 
-    def apply_summary(self, s: DailySummary) -> None:
-        self.kcal, self.protein_g, self.fat_g, self.carbs_g = (
-            s.kcal,
-            s.protein_g,
-            s.fat_g,
-            s.carbs_g,
-        )
-        self.source = "summary"
-        if s.burned_kcal:
-            self.burned_kcal = s.burned_kcal
+    def apply_summary(
+        self, s: DailySummary, meals: Sequence[Meal] = (), activities: Sequence[Activity] = ()
+    ) -> None:
+        """Replace what was logged up to the summary with its numbers; ``meals`` and
+        ``activities`` are all of the day's entries (already added to these totals)."""
+        # A summary from before ``recorded_at`` existed overrides everything.
+        # Otherwise what counts is when an entry was logged, not when it was eaten: lunch
+        # logged for yesterday can't have been on yesterday evening's screenshot.
+        after = s.recorded_at or datetime.max
+        later = [m for m in meals if (m.logged_at or m.eaten_at) > after]
+        later_workouts = [a for a in activities if (a.logged_at or a.done_at) > after]
+        self.kcal = s.kcal + sum(m.kcal for m in later)
+        self.protein_g = s.protein_g + sum(m.protein_g for m in later)
+        self.fat_g = s.fat_g + sum(m.fat_g for m in later)
+        self.carbs_g = s.carbs_g + sum(m.carbs_g for m in later)
+        # Not shown on the screenshot → the entries' own sum already covers the whole day.
         if s.fiber_g:
-            self.fiber_g = s.fiber_g
+            self.fiber_g = s.fiber_g + sum(m.fiber_g or 0 for m in later)
+        if s.burned_kcal:
+            self.burned_kcal = s.burned_kcal + sum(a.kcal_burned for a in later_workouts)
+        self.source = "summary"
+        self.after_summary = len(later) + len(later_workouts)
 
     def add_activity(self, a: Activity) -> None:
         self.burned_kcal += a.kcal_burned
         self.activities += 1
+
+    @classmethod
+    def of(
+        cls, meals: Sequence[Meal], activities: Sequence[Activity], summary: DailySummary | None
+    ) -> DayTotals:
+        """The totals of one day from all of its entries."""
+        totals = cls()
+        for m in meals:
+            totals.add_meal(m)
+        for a in activities:
+            totals.add_activity(a)
+        if summary is not None:
+            totals.apply_summary(summary, meals, activities)
+        return totals
 
 
 async def daily_totals(
     session: AsyncSession,
     user_id: int,
     day: date,
-    tz: ZoneInfo,
+    clock: DayClock,
     *,
     exclude_meal_id: int | None = None,
     exclude_activity_id: int | None = None,
 ) -> DayTotals:
-    start_utc, end_utc = day_bounds_utc(day, tz)
-    totals = DayTotals()
-    for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
-        if m.id != exclude_meal_id:
-            totals.add_meal(m)
-    for a in await repo.activities_between(session, start_utc, end_utc, user_id=user_id):
-        if a.id != exclude_activity_id:
-            totals.add_activity(a)
-    summary = await session.get(DailySummary, (user_id, day))
-    if summary is not None:
-        totals.apply_summary(summary)
-    return totals
+    start_utc, end_utc = clock.bounds(day)
+    meals = await repo.meals_between(session, start_utc, end_utc, user_id=user_id)
+    workouts = await repo.activities_between(session, start_utc, end_utc, user_id=user_id)
+    return DayTotals.of(
+        [m for m in meals if m.id != exclude_meal_id],
+        [a for a in workouts if a.id != exclude_activity_id],
+        await session.get(DailySummary, (user_id, day)),
+    )
 
 
 async def range_totals(
-    session: AsyncSession, user_id: int, first: date, last: date, tz: ZoneInfo
+    session: AsyncSession, user_id: int, first: date, last: date, clock: DayClock
 ) -> list[tuple[date, DayTotals]]:
     """Totals for every local day ``first``..``last`` (inclusive), oldest first, in three
     queries instead of three per day."""
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
-    out = {d: DayTotals() for d in days}
-    start_utc, _ = day_bounds_utc(first, tz)
-    _, end_utc = day_bounds_utc(last, tz)
+    meals: dict[date, list[Meal]] = {d: [] for d in days}
+    workouts: dict[date, list[Activity]] = {d: [] for d in days}
+    start_utc = clock.start(first)
+    _, end_utc = clock.bounds(last)
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
-        day = local_date(m.eaten_at, tz)
-        if day in out:
-            out[day].add_meal(m)
+        meals[clock.day_of(m.eaten_at)].append(m)
     for a in await repo.activities_between(session, start_utc, end_utc, user_id=user_id):
-        day = local_date(a.done_at, tz)
-        if day in out:
-            out[day].add_activity(a)
-    for summary in await repo.summaries_between(session, user_id, first, last):
-        if summary.date in out:
-            out[summary.date].apply_summary(summary)
-    return [(d, out[d]) for d in days]
+        workouts[clock.day_of(a.done_at)].append(a)
+    summaries = {s.date: s for s in await repo.summaries_between(session, user_id, first, last)}
+    return [(d, DayTotals.of(meals[d], workouts[d], summaries.get(d))) for d in days]
 
 
 # --- week ----------------------------------------------------------------------------------
@@ -167,6 +167,13 @@ class WeekStats:
     checked_meals: int = 0
     checked_logged_kcal: int = 0
     checked_estimated_kcal: int = 0
+    # The health score of every meal, and how many of them were junk.
+    scores: list[int] = field(default_factory=list)
+    junk_meals: int = 0
+
+    @property
+    def avg_score(self) -> float | None:
+        return round(sum(self.scores) / len(self.scores), 1) if self.scores else None
 
     @property
     def logged_days(self) -> list[DayTotals]:
@@ -202,16 +209,18 @@ async def week_stats(
     session: AsyncSession,
     user_id: int,
     today: date,
-    tz: ZoneInfo,
+    clock: DayClock,
     days: int = 7,
     *,
     bmr: int | None = None,
 ) -> WeekStats:
     first = today - timedelta(days=days - 1)
-    week = WeekStats(days=await range_totals(session, user_id, first, today, tz), bmr=bmr)
-    start_utc, _ = day_bounds_utc(first, tz)
-    _, end_utc = day_bounds_utc(today, tz)
+    week = WeekStats(days=await range_totals(session, user_id, first, today, clock), bmr=bmr)
+    start_utc = clock.start(first)
+    _, end_utc = clock.bounds(today)
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
+        week.scores.append(m.health_score)
+        week.junk_meals += m.is_junk
         if m.macros_source == "screenshot" and m.estimated_kcal:
             week.checked_meals += 1
             week.checked_logged_kcal += m.kcal

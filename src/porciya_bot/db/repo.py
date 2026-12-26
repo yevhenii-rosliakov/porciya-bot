@@ -15,6 +15,7 @@ from .models import (
     DailySummary,
     Joke,
     Meal,
+    ScheduledPost,
     UsageEvent,
     User,
     WeightEntry,
@@ -152,12 +153,13 @@ def _has_message(column, message_id: int):
     )
 
 
-async def entry_for_message(
-    session: AsyncSession, chat_id: int, message_id: int
-) -> Meal | Activity | None:
-    """The meal or workout a message belongs to: the bot's reply about it, or one of the
-    user's own photo/text messages."""
-    for model in (Meal, Activity):
+type Entry = Meal | Activity | DailySummary
+
+
+async def entry_for_message(session: AsyncSession, chat_id: int, message_id: int) -> Entry | None:
+    """The meal, workout or day summary a message belongs to: the bot's reply about it, or
+    one of the user's own photo/text messages."""
+    for model in (Meal, Activity, DailySummary):
         row = await session.scalar(
             select(model)
             .where(
@@ -174,12 +176,15 @@ async def entry_for_message(
 
 async def latest_entry(
     session: AsyncSession, user_id: int, chat_id: int, since_utc: datetime
-) -> Meal | Activity | None:
-    """The user's most recent meal or workout in this chat since ``since_utc``."""
+) -> Entry | None:
+    """The meal, workout or day summary the user logged last in this chat, if that was at
+    or after ``since_utc``."""
+    meal_logged = func.coalesce(Meal.logged_at, Meal.eaten_at)
+    workout_logged = func.coalesce(Activity.logged_at, Activity.done_at)
     meal = await session.scalar(
         select(Meal)
-        .where(Meal.user_id == user_id, Meal.chat_id == chat_id, Meal.eaten_at >= since_utc)
-        .order_by(Meal.eaten_at.desc(), Meal.id.desc())
+        .where(Meal.user_id == user_id, Meal.chat_id == chat_id, meal_logged >= since_utc)
+        .order_by(meal_logged.desc(), Meal.id.desc())
         .limit(1)
     )
     workout = await session.scalar(
@@ -187,14 +192,50 @@ async def latest_entry(
         .where(
             Activity.user_id == user_id,
             Activity.chat_id == chat_id,
-            Activity.done_at >= since_utc,
+            workout_logged >= since_utc,
         )
-        .order_by(Activity.done_at.desc(), Activity.id.desc())
+        .order_by(workout_logged.desc(), Activity.id.desc())
         .limit(1)
     )
-    if meal is None or workout is None:
-        return meal or workout
-    return meal if meal.eaten_at >= workout.done_at else workout
+    summary = await session.scalar(
+        select(DailySummary)
+        .where(
+            DailySummary.user_id == user_id,
+            DailySummary.chat_id == chat_id,
+            DailySummary.recorded_at >= since_utc,
+        )
+        .order_by(DailySummary.recorded_at.desc())
+        .limit(1)
+    )
+    found: list[tuple[datetime, Entry]] = []
+    if meal is not None:
+        found.append((meal.logged_at or meal.eaten_at, meal))
+    if workout is not None:
+        found.append((workout.logged_at or workout.done_at, workout))
+    if summary is not None and summary.recorded_at is not None:
+        found.append((summary.recorded_at, summary))
+    return max(found, key=lambda f: f[0])[1] if found else None
+
+
+async def logged_in_chat(
+    session: AsyncSession, chat_id: int, since_utc: datetime
+) -> dict[int, datetime]:
+    """Everyone with a meal, workout or day summary in this chat since ``since_utc``, by
+    user id, with the time of their newest one."""
+    newest: dict[int, datetime] = {}
+    for model, moment in (
+        (Meal, Meal.eaten_at),
+        (Activity, Activity.done_at),
+        (DailySummary, DailySummary.recorded_at),
+    ):
+        rows = await session.execute(
+            select(model.user_id, func.max(moment))
+            .where(model.chat_id == chat_id, moment >= since_utc)
+            .group_by(model.user_id)
+        )
+        for user_id, at in rows:
+            newest[user_id] = max(at, newest.get(user_id, at))
+    return newest
 
 
 # --- activities ----------------------------------------------------------------------------
@@ -234,7 +275,11 @@ async def upsert_daily_summary(
     burned_kcal: int = 0,
     fiber_g: int = 0,
     source: str = "screenshot",
+    recorded_at: datetime | None = None,
+    chat_id: int | None = None,
+    source_message_ids: str = "",
 ) -> DailySummary:
+    """Save the day's summary, replacing an earlier one. ``recorded_at`` defaults to now."""
     row = await session.get(DailySummary, (user_id, day))
     if row is None:
         row = DailySummary(user_id=user_id, date=day)
@@ -243,8 +288,18 @@ async def upsert_daily_summary(
     row.burned_kcal = burned_kcal
     row.fiber_g = fiber_g
     row.source = source
+    row.recorded_at = recorded_at or utcnow()
+    row.chat_id = chat_id
+    row.source_message_ids = source_message_ids
+    row.reply_message_id = None  # the reply about the replaced summary isn't this one's
     await session.flush()
     return row
+
+
+async def delete_daily_summary(session: AsyncSession, user_id: int, day: date) -> None:
+    await session.execute(
+        delete(DailySummary).where(DailySummary.user_id == user_id, DailySummary.date == day)
+    )
 
 
 async def summaries_between(
@@ -292,11 +347,18 @@ async def add_joke(session: AsyncSession, user_id: int, joke: str) -> None:
 # --- weights -------------------------------------------------------------------------------
 
 
-async def add_weight(session: AsyncSession, user_id: int, kg: float) -> WeightEntry:
-    row = WeightEntry(user_id=user_id, kg=kg)
+async def add_weight(
+    session: AsyncSession, user_id: int, kg: float, *, recorded_at: datetime | None = None
+) -> WeightEntry:
+    row = WeightEntry(user_id=user_id, kg=kg, recorded_at=recorded_at or utcnow())
     session.add(row)
     await session.flush()
     return row
+
+
+async def delete_weight(session: AsyncSession, entry: WeightEntry) -> None:
+    await session.delete(entry)
+    await session.flush()
 
 
 async def weights(session: AsyncSession, user_id: int) -> list[WeightEntry]:
@@ -307,6 +369,24 @@ async def weights(session: AsyncSession, user_id: int) -> list[WeightEntry]:
         .order_by(WeightEntry.recorded_at, WeightEntry.id)
     )
     return list((await session.execute(stmt)).scalars())
+
+
+# --- scheduled posts ----------------------------------------------------------------------
+
+
+async def last_scheduled_day(session: AsyncSession, chat_id: int, kind: str) -> date | None:
+    row = await session.get(ScheduledPost, (chat_id, kind))
+    return row.day if row else None
+
+
+async def set_scheduled_day(session: AsyncSession, chat_id: int, kind: str, day: date) -> None:
+    row = await session.get(ScheduledPost, (chat_id, kind))
+    if row is None:
+        session.add(ScheduledPost(chat_id=chat_id, kind=kind, day=day))
+    else:
+        row.day = day
+        row.handled_at = utcnow()
+    await session.flush()
 
 
 # --- changelog announcements ---------------------------------------------------------------

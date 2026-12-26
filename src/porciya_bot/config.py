@@ -5,13 +5,18 @@ from __future__ import annotations
 import os
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from .clock import DayClock
+
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
+Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+# In the order of ``date.weekday()``.
+WEEKDAYS: tuple[str, ...] = get_args(Weekday)
 
 
 def _default_resources_dir() -> Path:
@@ -78,11 +83,19 @@ class Settings(BaseSettings):
     # /undo without a reply removes the user's last entry from at most this many hours ago.
     undo_window_hours: int = Field(default=24, ge=1)
     joke_history_size: int = Field(default=10, ge=0)
-    # A daily summary posted before this local hour counts for the previous day.
+    # The local hour a new day starts at, for everything (meals, workouts, /today, /week,
+    # targets, day summaries): before it, it's still yesterday. The name is historical.
     summary_cutoff_hour: int = Field(default=4, ge=0, le=12)
     # Share of workout kcal added to the day's calorie budget. Watches and apps overstate
     # burned calories by 30–90%, so by default only half is eaten back.
     workout_eatback: float = Field(default=0.5, ge=0, le=1)
+
+    # Posts the bot makes on its own in every allowed group (see scheduler.py), in
+    # ``timezone``: the evening digest and, on one day of the week, the recap instead.
+    evening_digest_enabled: bool = True
+    evening_digest_hour: int = Field(default=21, ge=0, le=23)
+    weekly_recap_enabled: bool = True
+    weekly_recap_weekday: Weekday = "sunday"
 
     log_level: str = "INFO"
     health_port: int = 8080
@@ -107,6 +120,11 @@ class Settings(BaseSettings):
             raise ValueError(f"unknown TIMEZONE {v!r}") from e
         return v
 
+    @field_validator("weekly_recap_weekday", mode="before")
+    @classmethod
+    def _lower(cls, v: object) -> object:
+        return v.strip().lower() if isinstance(v, str) else v
+
     @field_validator("log_level")
     @classmethod
     def _upper(cls, v: str) -> str:
@@ -115,6 +133,19 @@ class Settings(BaseSettings):
     @cached_property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    @cached_property
+    def clock(self) -> DayClock:
+        return DayClock(self.tz, self.summary_cutoff_hour)
+
+    def clock_for(self, timezone: str | None) -> DayClock:
+        """The clock of a user with their own /tz; the bot's without one."""
+        if not timezone:
+            return self.clock
+        try:
+            return DayClock(ZoneInfo(timezone), self.summary_cutoff_hour)
+        except ZoneInfoNotFoundError, ValueError, OSError:
+            return self.clock  # a zone this system's tzdata doesn't have
 
     @property
     def db_url(self) -> str:

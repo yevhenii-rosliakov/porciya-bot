@@ -27,14 +27,23 @@ from .migrate import upgrade_to_head
 from .pipeline import MealPipeline
 from .profile_factors import backfill_factors
 from .ratelimit import Quota
+from .scheduler import Scheduler
 
 log = logging.getLogger("porciya_bot")
+
+# On shutdown: how long updates being handled (/eat, chat replies) and then buffered meals
+# (and a scheduled post) may take to finish. One analysis is up to half a dozen Claude calls.
+# Together they must fit in terminationGracePeriodSeconds (Helm) and stop_grace_period
+# (docker-compose).
+HANDLERS_SHUTDOWN_SECONDS = 30
+MEALS_SHUTDOWN_SECONDS = 75
 
 # Command menu; descriptions come from each locale's ``commands`` section.
 BOT_COMMANDS = [
     "help",
     "today",
     "week",
+    "top",
     "eat",
     "undo",
     "weight",
@@ -44,6 +53,8 @@ BOT_COMMANDS = [
     "sex",
     "activity",
     "about",
+    "tz",
+    "remind",
     "lang",
     "chatid",
     "forgetme",
@@ -124,6 +135,7 @@ async def amain(settings: Settings) -> None:
         pipeline,
         identity,
     )
+    scheduler = Scheduler(db, settings, analyzer, quota, pipeline.send_html)
     releases = load_changelog(settings.changelog_path)
 
     dp = Dispatcher()
@@ -158,6 +170,7 @@ async def amain(settings: Settings) -> None:
             )
         except Exception:
             log.warning("whats-new announcement failed", exc_info=True)
+        scheduler.start()
         health.polling_started = True
         log.info(
             "polling started",
@@ -167,10 +180,16 @@ async def amain(settings: Settings) -> None:
     @dp.shutdown()
     async def on_shutdown() -> None:
         health.polling_started = False
-        await buffer.aclose()
+        await asyncio.gather(
+            buffer.aclose(MEALS_SHUTDOWN_SECONDS), scheduler.aclose(MEALS_SHUTDOWN_SECONDS)
+        )
 
     try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        await dp.start_polling(
+            bot,
+            allowed_updates=dp.resolve_used_update_types(),
+            tasks_shutdown_timeout=HANDLERS_SHUTDOWN_SECONDS,
+        )
     finally:
         await bot.session.close()
         await client.close()
