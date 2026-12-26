@@ -389,10 +389,19 @@ class MealPipeline:
                     outcome.macros is not None
                     or (outcome.had_screenshot and review.macros_from == "screenshot")
                 )
+                # The app's entry pasted as text: trusted like a screenshot.
+                from_text_log = (
+                    not from_screenshot
+                    and not mismatch
+                    and bool(meal.caption.strip())
+                    and review.macros_from == "text_log"
+                )
                 from_menu = outcome.had_menu and review.macros_from == "menu"
                 macros_source = (
                     "screenshot"
                     if from_screenshot
+                    else "text_log"
+                    if from_text_log
                     else "menu"
                     if from_menu
                     else "estimate"
@@ -401,6 +410,8 @@ class MealPipeline:
                 )
                 if from_screenshot:
                     weight_g = outcome.macros.weight_g if outcome.macros else review.logged_weight_g
+                elif from_text_log:
+                    weight_g = review.logged_weight_g
                 row = await repo.add_meal(
                     session,
                     Meal(

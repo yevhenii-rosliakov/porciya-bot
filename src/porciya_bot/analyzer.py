@@ -159,9 +159,10 @@ class MealReview(BaseModel):
     # Independent photo estimate, made even when logged numbers exist (to check them).
     items: list[ReviewItem] = Field(default_factory=list)
     estimated_kcal: int = Field(default=0, ge=0)
-    # Where kcal/macros come from: the app screenshot (source of truth), a restaurant
-    # menu that lists the dish's weight/nutrition, or the photo estimate.
-    macros_from: Literal["screenshot", "menu", "photo"] = "photo"
+    # Where kcal/macros come from: the app screenshot (source of truth), an app log pasted
+    # as text in the caption (trusted the same way), a restaurant menu that lists the
+    # dish's weight/nutrition, or the photo estimate.
+    macros_from: Literal["screenshot", "text_log", "menu", "photo"] = "photo"
     kcal: int = Field(default=0, ge=0)
     protein_g: int = Field(default=0, ge=0)
     fat_g: int = Field(default=0, ge=0)
@@ -169,7 +170,8 @@ class MealReview(BaseModel):
     # Ethanol, g (7 kcal/g): drinks with alcohol can't balance on protein/fat/carbs alone.
     alcohol_g: int = Field(default=0, ge=0)
     fiber_g: int = Field(default=0, ge=0)
-    # Total grams on the app screenshot, read by the reviewer itself (0 if not shown).
+    # Total grams on the app screenshot or in the pasted log, read by the reviewer itself
+    # (0 if not shown).
     logged_weight_g: int = Field(default=0, ge=0)
     # Each type has its own health_score scale (a fruit snack isn't a bad lunch).
     meal_type: Literal["main", "snack", "drink", "dessert"] = "main"
@@ -364,7 +366,10 @@ REVIEW_SCHEMA: dict[str, Any] = {
             "type": "string",
             "enum": ["match", "mismatch", "no_screenshot", "no_photo"],
         },
-        "macros_from": {"type": "string", "enum": ["screenshot", "menu", "photo"]},
+        "macros_from": {
+            "type": "string",
+            "enum": ["screenshot", "text_log", "menu", "photo"],
+        },
         "kcal": {"type": "integer"},
         "protein_g": {"type": "integer"},
         "fat_g": {"type": "integer"},
@@ -815,10 +820,11 @@ class Analyzer:
                 {
                     "type": "text",
                     "text": "No images at all: the person described the meal in words (the "
-                    "caption below). Review it from the description alone: estimate each "
-                    "item (items, estimated_kcal) and take kcal/macros from that estimate "
-                    "(macros_from = photo, screenshot_matches_photo = no_photo, "
-                    "portion_vs_logged = unknown).",
+                    "caption below). Review it from the description alone. If it lists kcal, "
+                    "it is a log: use its numbers (macros_from = text_log). Otherwise "
+                    "estimate each item (items, estimated_kcal) and take kcal/macros from "
+                    "that estimate (macros_from = photo). Either way "
+                    "screenshot_matches_photo = no_photo, portion_vs_logged = unknown.",
                 }
             )
         elif not food:

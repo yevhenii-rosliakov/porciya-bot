@@ -84,7 +84,8 @@ class Meal(Base):
     # "main" | "snack" | "drink" | "dessert": each is scored on its own scale. NULL for
     # meals stored before the type existed.
     meal_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    # "screenshot" | "menu" | "estimate" (photo) | "text" (described in words, /eat)
+    # "screenshot" | "text_log" (app entry pasted as text) | "menu" |
+    # "estimate" (photo) | "text" (described in words, /eat)
     macros_source: Mapped[str] = mapped_column(String(16), default="estimate")
     # Claude's own estimate from the photo, kept even when the numbers came from a
     # screenshot, to see how far logged numbers drift from what's on the plate.

@@ -16,7 +16,9 @@ and today's running total (`/today`).
 
 1. Someone posts 1–4 images: an album, or separate photos within `MEAL_WINDOW_SECONDS`
    (default 60 s). The bot waits `DEBOUNCE_SECONDS` (5 s) after the last photo and then
-   treats them as one meal. The caption goes to the model as the user's notes.
+   treats them as one meal. The caption goes to the model as the user's notes. An entry
+   copied from the calorie app as text (items with kcal) is trusted like a screenshot: its
+   numbers are stored (`macros_source = text_log`) and aren't second-guessed from the photo.
 2. Each meal goes through a few small Claude calls, each on the model configured for its task
    (see [Models per task](#models-per-task)):
    1. **classify** labels every image: food photo, macro screenshot of one meal, screenshot of
@@ -46,7 +48,7 @@ and today's running total (`/today`).
         reply. Nothing is saved.
    A meal can also be described in words with `/eat two eggs, buttered toast`: it goes
    straight to **review** with no images, and the description is the only input
-   (stored with `macros_source = text`).
+   (stored with `macros_source = text`, or `text_log` if it lists the kcal).
 3. The bot replies with the review (a score out of 10, what's wrong with the plate, what to
    swap, the kcal), written by the model; the bot appends the protein/fat/carbs lines, plus
    alcohol when there is any (or, for a workout, the burned kcal). The reviewer also labels
