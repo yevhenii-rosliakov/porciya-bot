@@ -17,6 +17,7 @@ from aiogram import Bot
 from aiogram.enums import ChatAction, ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyParameters
+from aiohttp import ClientError
 
 from .analyzer import (
     SUPPORTED_MEDIA_TYPES,
@@ -39,7 +40,7 @@ from .i18n import t
 from .maintenance import observed_maintenance
 from .meal_buffer import BufferedMeal
 from .profile import profile_payload
-from .ratelimit import Quota, Verdict
+from .ratelimit import REVISION, Quota, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -210,8 +211,12 @@ class MealPipeline:
         prev = self._state.get(meal.token)
         reply_to = meal.first_message_id
 
+        # A follow-up photo to a meal that was already analysed doesn't use up the user's
+        # hourly limit. (After a refused or failed first pass there's no state, so the
+        # follow-up is that meal's one normal use.)
+        kind = "meal" if prev is None else REVISION
         refused = await self.limit_reply(
-            await self.quota.take(meal.user_id, chat_id, "meal"), "meal", lang
+            await self.quota.take(meal.user_id, chat_id, kind), "meal", lang
         )
         if refused:
             await self.send_html(chat_id, refused, reply_to=reply_to)
@@ -224,16 +229,20 @@ class MealPipeline:
         if meal.items:
             try:
                 images, skipped = await self._download(meal)
-            except TelegramAPIError:
+            except TelegramAPIError, ClientError, TimeoutError:
+                # aiogram lets the file server's HTTP errors and timeouts through as they are.
                 log.warning("photo download failed", extra={"chat_id": chat_id})
+                await self.quota.give_back(meal.user_id, chat_id, kind)
                 await self.send_html(chat_id, t("errors.download", lang), reply_to=reply_to)
                 return
             if not images:
+                await self.quota.give_back(meal.user_id, chat_id, kind)
                 await self.send_html(
                     chat_id, t(skipped or "errors.unsupported_image", lang), reply_to=reply_to
                 )
                 return
         elif not meal.caption:
+            await self.quota.give_back(meal.user_id, chat_id, kind)
             return
 
         now_utc = utcnow()
@@ -325,6 +334,7 @@ class MealPipeline:
             outcome = await self._analyze(images, ctx, day, lang, previous_meal)
         except AnalyzerError as e:
             log.error("analysis failed", extra={"chat_id": chat_id, "err": str(e)})
+            await self.quota.give_back(meal.user_id, chat_id, kind)
             await self.send_html(chat_id, t("errors.api", lang), reply_to=reply_to)
             return
 

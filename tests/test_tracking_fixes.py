@@ -9,21 +9,31 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandObject
+from aiohttp import ClientError
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
 from porciya_bot.clock import DayClock
 from porciya_bot.db import repo, stats
-from porciya_bot.db.models import Activity, DailySummary, Meal, utcnow
+from porciya_bot.db.models import Activity, DailySummary, Meal, UsageEvent, utcnow
 from porciya_bot.formatting import format_today
 from porciya_bot.handlers.commands import build_router
 from porciya_bot.maintenance import observed_maintenance
 from porciya_bot.migrate import upgrade_to_head
+from porciya_bot.ratelimit import Quota
 
 from .conftest import ROOT
-from .fakes_anthropic import classify_json, day_json, extract_json, review_json, text_response
+from .fakes_anthropic import (
+    api_error,
+    classify_json,
+    day_json,
+    extract_json,
+    review_json,
+    text_response,
+)
 from .helpers import add_meal, add_user
 from .test_new_features import text_meal
 from .test_pipeline import count, make_pipeline, meal
@@ -326,6 +336,84 @@ async def test_maintenance_window_uses_the_logical_day(db) -> None:
         assert await observed_maintenance(s, u, entries, today, LATE) == 2500
         # From midnight the first of those days has one meal: 13 complete days, too few.
         assert await observed_maintenance(s, u, entries, today, CLOCK) is None
+
+
+# --- A5. quota ---------------------------------------------------------------------------
+
+
+async def usage(db) -> list[str]:
+    async with db.session() as s:
+        return list((await s.execute(select(UsageEvent.kind).order_by(UsageEvent.id))).scalars())
+
+
+OK_REVIEW = (classify_json("food_photo"), review_json())
+
+
+async def test_claude_failure_gives_the_use_back(db, settings, fake_bot) -> None:
+    responses = [api_error(503), *map(text_response, OK_REVIEW)]
+    p, _ = make_pipeline(fake_bot, db, settings, responses, limit=1)
+    await p.process(meal(1, token="a"))
+    assert await usage(db) == []
+    await p.process(meal(2, token="b"))  # still allowed with a limit of 1
+    assert await count(db, Meal) == 1 and await usage(db) == ["meal"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TelegramBadRequest(method=None, message="file is too big"),  # type: ignore[arg-type]
+        ClientError("connection reset"),
+        TimeoutError(),
+    ],
+)
+async def test_download_failure_gives_the_use_back(
+    db, settings, fake_bot, monkeypatch, error
+) -> None:
+    async def download(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(fake_bot, "download", download)
+    p, _ = make_pipeline(fake_bot, db, settings, [])
+    await p.process(meal(1))
+    assert await usage(db) == []
+    assert "завантажити" in fake_bot.sent[0]["text"]
+
+
+async def test_unusable_image_gives_the_use_back(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(fake_bot, db, settings, [])
+    await p.process(meal(1, media_type="image/heic"))
+    assert await usage(db) == []
+
+
+async def test_follow_up_photo_counts_only_toward_the_daily_cap(db, settings, fake_bot) -> None:
+    p, _ = make_pipeline(fake_bot, db, settings, [text_response(r) for r in OK_REVIEW * 2], limit=1)
+    await p.process(meal(1))
+    await p.process(meal(1, 2, revision=2))
+    assert len(fake_bot.edited) == 1 and await usage(db) == ["meal", "meal_rev"]
+    await p.process(meal(3, token="other"))
+    assert "⏳" in fake_bot.sent[-1]["text"]  # the limit still holds for a new meal
+    p.quota.daily_cap = 2
+    await p.process(meal(1, 2, 4, revision=3))
+    assert "денний ліміт" in fake_bot.sent[-1]["text"]
+
+
+async def test_follow_up_to_a_refused_meal_is_not_a_free_pass(db, settings, fake_bot) -> None:
+    p, client = make_pipeline(
+        fake_bot, db, settings, [text_response(r) for r in OK_REVIEW], limit=1
+    )
+    await p.process(meal(1, token="a"))
+    await p.process(meal(2, token="b"))
+    await p.process(meal(2, 3, token="b", revision=2))
+    assert len(client.messages.calls) == 2 and await usage(db) == ["meal"]
+
+
+async def test_give_back_removes_one_use_of_that_kind(db) -> None:
+    q = Quota(db, per_hour=5)
+    for kind in ("meal", "meal", "chat"):
+        await q.take(1, -100, kind)
+    await q.take(2, -100, "meal")
+    await q.give_back(1, -100, "meal")
+    assert await usage(db) == ["meal", "chat", "meal"]
 
 
 # --- A2. undoing a day summary -----------------------------------------------------------

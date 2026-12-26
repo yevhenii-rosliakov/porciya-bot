@@ -188,8 +188,8 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
 | `MEAL_WINDOW_SECONDS` / `DEBOUNCE_SECONDS` | `60` / `5` | |
 | `RESEND_WINDOW_MINUTES` | `120` | a meal resent with corrections within this time replaces the earlier one instead of counting twice; `0` turns it off |
-| `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour (chat replies have their own budget of the same size). Kept in the DB, so a restart doesn't reset it |
-| `DAILY_ANALYSIS_CAP` | `500` | paid analyses (meals + chat replies) for the whole bot per local calendar day, a guard against runaway spend; `0` turns it off |
+| `RATE_LIMIT_PER_HOUR` | `20` | meal analyses per user per hour (chat replies have their own budget of the same size). A failed analysis (download error, no usable image, Claude unavailable) and a follow-up photo to the same meal don't count. Kept in the DB, so a restart doesn't reset it |
+| `DAILY_ANALYSIS_CAP` | `500` | paid analyses (meals, re-analyses after a follow-up photo, chat replies) for the whole bot per local calendar day, a guard against runaway spend; `0` turns it off |
 | `UNDO_WINDOW_HOURS` | `24` | how far back plain `/undo` looks |
 | `SUMMARY_CUTOFF_HOUR` | `4` | the local hour (0–12) a new day starts at, for everything: meals, workouts, day summaries, `/today`, `/week`, targets. At 00:30 it's still the evening before. (Only `DAILY_ANALYSIS_CAP` follows calendar days.) |
 | `WORKOUT_EATBACK` | `0.5` | share (0–1) of workout kcal added to the day's calorie budget; trackers overstate burned calories |

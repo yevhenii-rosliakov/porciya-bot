@@ -181,6 +181,6 @@ class UsageEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger)
     chat_id: Mapped[int] = mapped_column(BigInteger)
-    # "meal" | "chat"
+    # "meal" | "chat" | "meal_rev" (a meal re-analysed after a follow-up photo)
     kind: Mapped[str] = mapped_column(String(8))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
