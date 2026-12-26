@@ -13,6 +13,7 @@ from porciya_bot import i18n
 from porciya_bot.db.models import Base
 from porciya_bot.main import BOT_COMMANDS
 from porciya_bot.migrate import upgrade_to_head
+from porciya_bot.split import message_length
 
 from .conftest import ROOT, make_settings
 
@@ -90,6 +91,11 @@ def test_migrations_match_models(tmp_path: Path) -> None:
     conn = sqlite3.connect(tmp_path / "m.db")
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     conn.close()
+
+
+def test_help_fits_in_one_telegram_message() -> None:
+    for lang in i18n.available_languages():
+        assert message_length(i18n.t("help.text", lang)) <= 4096
 
 
 async def test_async_engine_sets_pragmas(db) -> None:
