@@ -24,6 +24,7 @@ from porciya_bot.handlers.commands import build_router
 from porciya_bot.maintenance import observed_maintenance
 from porciya_bot.migrate import upgrade_to_head
 from porciya_bot.ratelimit import Quota
+from porciya_bot.split import message_length, split_html
 
 from .conftest import ROOT
 from .fakes_anthropic import (
@@ -414,6 +415,80 @@ async def test_give_back_removes_one_use_of_that_kind(db) -> None:
     await q.take(2, -100, "meal")
     await q.give_back(1, -100, "meal")
     assert await usage(db) == ["meal", "chat", "meal"]
+
+
+# --- A7. replies over Telegram's limit -----------------------------------------------------
+
+
+def test_split_keeps_short_text_as_is() -> None:
+    assert split_html("рядок\n<b>ще</b>") == ["рядок\n<b>ще</b>"]
+    # Tags aren't counted, an entity is one character.
+    assert len(split_html("<b>a</b>" * 4096)) == 1
+    assert len(split_html("&amp;" * 4096)) == 1
+
+
+def test_split_at_line_boundaries() -> None:
+    lines = [f"{i} " + "ж" * 90 for i in range(100)]
+    parts = split_html("\n".join(lines))
+    assert len(parts) == 3 and all(message_length(p) <= 4096 for p in parts)
+    assert "\n".join(parts).split("\n") == lines
+
+
+def test_split_counts_emoji_as_two() -> None:
+    parts = split_html("\n".join(["🍽" * 100] * 30))  # 3000 characters, 6000 for Telegram
+    assert len(parts) == 2 and all(message_length(p) <= 4096 for p in parts)
+
+
+def test_split_reopens_tags_and_never_cuts_markup() -> None:
+    parts = split_html("<b><i>" + "\n".join(["a&lt;b"] * 30) + "</i></b>\nкінець", limit=50)
+    assert len(parts) > 1
+    for part in parts:
+        assert message_length(part) <= 50
+        assert part.count("<b>") == part.count("</b>") and part.count("<i>") == part.count("</i>")
+        assert "&" not in part.replace("&lt;", "")
+    assert parts[1].startswith("<b><i>a&lt;b")
+
+
+def test_split_one_endless_line() -> None:
+    parts = split_html("слово " * 1000)
+    assert len(parts) == 2 and all(p.startswith("слово") for p in parts)
+    assert "".join(parts) == "слово " * 1000
+    unbroken = split_html("🍽" * 5000)
+    assert "".join(unbroken) == "🍽" * 5000
+    assert all(message_length(p) <= 4096 for p in unbroken)
+
+
+async def test_long_review_is_split_and_edited_by_its_first_part(
+    db, settings, fake_bot, commands
+) -> None:
+    def long_review(word: str, lines: int) -> str:
+        return review_json(reply_text="\n".join([f"{word} " + "ж" * 90] * lines))
+
+    p, _ = make_pipeline(
+        fake_bot,
+        db,
+        settings,
+        [
+            text_response(r)
+            for r in (
+                *(classify_json("food_photo"), long_review("перший", 80)),
+                *(classify_json("food_photo", "food_photo"), long_review("другий", 60)),
+            )
+        ],
+    )
+    await p.process(meal(1))
+    first, second = fake_bot.sent
+    assert first["reply_parameters"].message_id == 1 and second["reply_parameters"] is None
+    assert "Білки" in second["text"] and "Білки" not in first["text"]
+    async with db.session() as s:
+        assert (await s.execute(select(Meal))).scalar_one().reply_message_id == first["message_id"]
+    # The revision edits the first message and replaces the rest.
+    await p.process(meal(1, 2, revision=2))
+    assert fake_bot.edited[0]["message_id"] == first["message_id"]
+    assert fake_bot.deleted == [second["message_id"]]
+    assert len(fake_bot.sent) == 3 and "другий" in fake_bot.sent[2]["text"]
+    await commands.run("undo", reply_to=first["message_id"])
+    assert await count(db, Meal) == 0
 
 
 # --- A2. undoing a day summary -----------------------------------------------------------

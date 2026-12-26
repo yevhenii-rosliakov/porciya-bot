@@ -53,6 +53,7 @@ class FakeBot:
     def __init__(self) -> None:
         self.sent: list[dict] = []
         self.edited: list[dict] = []
+        self.deleted: list[int] = []
         self._ids = itertools.count(1000)
 
     async def send_message(self, chat_id, text, **kwargs):
@@ -62,6 +63,10 @@ class FakeBot:
 
     async def edit_message_text(self, text, *, chat_id, message_id, **kwargs):
         self.edited.append({"chat_id": chat_id, "text": text, "message_id": message_id})
+        return True
+
+    async def delete_message(self, chat_id, message_id, **kwargs):
+        self.deleted.append(message_id)
         return True
 
     async def send_chat_action(self, *args, **kwargs):

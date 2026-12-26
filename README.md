@@ -337,6 +337,7 @@ src/porciya_bot/
   handlers/        photos.py, commands.py, chat.py
   db/              models.py, repo.py, stats.py
   ratelimit.py     per-user hourly limits and the daily cap, kept in the DB
+  split.py         splits messages over Telegram's length limit
   health.py, access.py, formatting.py, backup.py, migrate.py
 migrations/        Alembic
 locales/           all user-facing strings: uk.yaml (default), en.yaml

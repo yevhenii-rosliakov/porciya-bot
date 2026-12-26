@@ -41,6 +41,7 @@ from .maintenance import observed_maintenance
 from .meal_buffer import BufferedMeal
 from .profile import profile_payload
 from .ratelimit import REVISION, Quota, Verdict
+from .split import split_html
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +100,8 @@ class MealPipeline:
         self.quota = quota
         self._locks: dict[str, asyncio.Lock] = {}
         self._state: dict[str, _MealState] = {}
+        # Over-long messages: (chat, first part's id) → the ids of the other parts.
+        self._tails: dict[tuple[int, int], list[int]] = {}
 
     # ------------------------------------------------------------------ helpers
 
@@ -113,7 +116,27 @@ class MealPipeline:
     async def send_html(
         self, chat_id: int, text: str, *, reply_to: int | None = None, edit_id: int | None = None
     ) -> int | None:
-        """Send (or edit) an HTML message; falls back to plain text if Telegram rejects HTML."""
+        """Send (or edit) an HTML message, as several messages if it's over Telegram's limit.
+
+        The first one is the edit or the reply, and its id is returned (None if it failed)."""
+        first, *rest = split_html(text)
+        message_id = await self._send_one(chat_id, first, reply_to=reply_to, edit_id=edit_id)
+        if edit_id is not None:
+            # What followed the message before the edit is out of date now.
+            for old in self._tails.pop((chat_id, edit_id), []):
+                with contextlib.suppress(TelegramAPIError):
+                    await self.bot.delete_message(chat_id, old)
+        if message_id is None:
+            return None
+        sent = [await self._send_one(chat_id, part) for part in rest]
+        if tail := [mid for mid in sent if mid is not None]:
+            self._tails[chat_id, message_id] = tail
+        return message_id
+
+    async def _send_one(
+        self, chat_id: int, text: str, *, reply_to: int | None = None, edit_id: int | None = None
+    ) -> int | None:
+        """One message; falls back to plain text if Telegram rejects the HTML."""
 
         async def attempt(body: str, parse_mode: ParseMode | None) -> int:
             if edit_id is not None:
