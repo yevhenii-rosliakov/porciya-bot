@@ -111,6 +111,9 @@ class DailySummary(Base):
     # Calories burned by exercise, when the day screenshot shows them.
     burned_kcal: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(String(16), default="screenshot")
+    # Entries logged after this moment are added on top of the summary. NULL (rows from
+    # before the column existed): the summary overrides the whole day.
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Activity(Base):

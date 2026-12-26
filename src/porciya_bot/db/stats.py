@@ -3,10 +3,11 @@
 Data volumes are tiny (a group of friends), so we fetch a day's rows and aggregate in
 Python. That keeps "local day" logic correct for any timezone without SQL date tricks.
 
-Rule: if a user posted a daily summary screenshot for a day, it overrides the sum of meals
-for that day. Calories burned are the sum of logged workouts, unless the summary
-screenshot shows a burned total of its own; the same for fibre. Alcohol always comes from
-the meals (day screenshots don't show it).
+Rule: if a user posted a daily summary screenshot for a day, it replaces the sum of the
+meals logged before it; meals and workouts logged after it are added on top. Calories
+burned are the sum of logged workouts, unless the summary screenshot shows a burned total
+of its own (then: that total plus the later workouts); the same for fibre. Alcohol always
+comes from the meals (day screenshots don't show it).
 
 A day with one logged snack isn't a day of eating: averages and the maintenance estimate
 use only complete days (see ``DayTotals.is_complete``).
@@ -14,6 +15,7 @@ use only complete days (see ``DayTotals.is_complete``).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
@@ -67,6 +69,8 @@ class DayTotals:
     # profile.targets).
     burned_kcal: int = 0
     activities: int = 0
+    # Meals and workouts logged after the day's summary and added on top of it.
+    after_summary: int = 0
 
     def add_meal(self, m: Meal) -> None:
         self.kcal += m.kcal
@@ -89,22 +93,43 @@ class DayTotals:
             return False
         return bmr is None or self.kcal >= bmr * MIN_COMPLETE_DAY_BMR_SHARE
 
-    def apply_summary(self, s: DailySummary) -> None:
-        self.kcal, self.protein_g, self.fat_g, self.carbs_g = (
-            s.kcal,
-            s.protein_g,
-            s.fat_g,
-            s.carbs_g,
-        )
-        self.source = "summary"
-        if s.burned_kcal:
-            self.burned_kcal = s.burned_kcal
+    def apply_summary(
+        self, s: DailySummary, meals: Sequence[Meal] = (), activities: Sequence[Activity] = ()
+    ) -> None:
+        """Replace what was logged up to the summary with its numbers; ``meals`` and
+        ``activities`` are all of the day's entries (already added to these totals)."""
+        # A summary from before ``recorded_at`` existed overrides everything.
+        later = [m for m in meals if s.recorded_at and m.eaten_at > s.recorded_at]
+        later_workouts = [a for a in activities if s.recorded_at and a.done_at > s.recorded_at]
+        self.kcal = s.kcal + sum(m.kcal for m in later)
+        self.protein_g = s.protein_g + sum(m.protein_g for m in later)
+        self.fat_g = s.fat_g + sum(m.fat_g for m in later)
+        self.carbs_g = s.carbs_g + sum(m.carbs_g for m in later)
+        # Not shown on the screenshot → the entries' own sum already covers the whole day.
         if s.fiber_g:
-            self.fiber_g = s.fiber_g
+            self.fiber_g = s.fiber_g + sum(m.fiber_g or 0 for m in later)
+        if s.burned_kcal:
+            self.burned_kcal = s.burned_kcal + sum(a.kcal_burned for a in later_workouts)
+        self.source = "summary"
+        self.after_summary = len(later) + len(later_workouts)
 
     def add_activity(self, a: Activity) -> None:
         self.burned_kcal += a.kcal_burned
         self.activities += 1
+
+    @classmethod
+    def of(
+        cls, meals: Sequence[Meal], activities: Sequence[Activity], summary: DailySummary | None
+    ) -> DayTotals:
+        """The totals of one day from all of its entries."""
+        totals = cls()
+        for m in meals:
+            totals.add_meal(m)
+        for a in activities:
+            totals.add_activity(a)
+        if summary is not None:
+            totals.apply_summary(summary, meals, activities)
+        return totals
 
 
 async def daily_totals(
@@ -117,17 +142,13 @@ async def daily_totals(
     exclude_activity_id: int | None = None,
 ) -> DayTotals:
     start_utc, end_utc = day_bounds_utc(day, tz)
-    totals = DayTotals()
-    for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
-        if m.id != exclude_meal_id:
-            totals.add_meal(m)
-    for a in await repo.activities_between(session, start_utc, end_utc, user_id=user_id):
-        if a.id != exclude_activity_id:
-            totals.add_activity(a)
-    summary = await session.get(DailySummary, (user_id, day))
-    if summary is not None:
-        totals.apply_summary(summary)
-    return totals
+    meals = await repo.meals_between(session, start_utc, end_utc, user_id=user_id)
+    workouts = await repo.activities_between(session, start_utc, end_utc, user_id=user_id)
+    return DayTotals.of(
+        [m for m in meals if m.id != exclude_meal_id],
+        [a for a in workouts if a.id != exclude_activity_id],
+        await session.get(DailySummary, (user_id, day)),
+    )
 
 
 async def range_totals(
@@ -136,21 +157,16 @@ async def range_totals(
     """Totals for every local day ``first``..``last`` (inclusive), oldest first, in three
     queries instead of three per day."""
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
-    out = {d: DayTotals() for d in days}
+    meals: dict[date, list[Meal]] = {d: [] for d in days}
+    workouts: dict[date, list[Activity]] = {d: [] for d in days}
     start_utc, _ = day_bounds_utc(first, tz)
     _, end_utc = day_bounds_utc(last, tz)
     for m in await repo.meals_between(session, start_utc, end_utc, user_id=user_id):
-        day = local_date(m.eaten_at, tz)
-        if day in out:
-            out[day].add_meal(m)
+        meals[local_date(m.eaten_at, tz)].append(m)
     for a in await repo.activities_between(session, start_utc, end_utc, user_id=user_id):
-        day = local_date(a.done_at, tz)
-        if day in out:
-            out[day].add_activity(a)
-    for summary in await repo.summaries_between(session, user_id, first, last):
-        if summary.date in out:
-            out[summary.date].apply_summary(summary)
-    return [(d, out[d]) for d in days]
+        workouts[local_date(a.done_at, tz)].append(a)
+    summaries = {s.date: s for s in await repo.summaries_between(session, user_id, first, last)}
+    return [(d, DayTotals.of(meals[d], workouts[d], summaries.get(d))) for d in days]
 
 
 # --- week ----------------------------------------------------------------------------------

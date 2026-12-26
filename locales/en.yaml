@@ -13,7 +13,7 @@ help:
     • Just a screenshot counts too. Just a photo, I'll eyeball it.
     • Send a workout screenshot (gym, cardio) and I'll count the calories burned.
     • At a restaurant, send the dish + a photo of the menu with it, and I'll use its ingredients and weight.
-    • Send a screenshot of the whole day's totals and it replaces the sum of the meals for that day.
+    • Send a screenshot of the whole day's totals and it replaces what you logged before it; anything logged later is added on top.
     • No photo: <code>/eat two eggs, buttered toast, latte</code> and I'll estimate it from the description.
     • Got the portion wrong? Reply to my review: "it was half", "it's 450 kcal" and I'll recount.
     • Logged the wrong thing? /undo as a reply to my review (or just /undo for your last entry).
@@ -48,6 +48,7 @@ today:
   burned_counted: "🔥 Burned {kcal} kcal · {counted} added to your budget"
   alcohol: "🍺 Alcohol: {alcohol} g"
   source_summary: "📝 From the day-summary screenshot"
+  source_summary_plus: "📝 From the day-summary screenshot + entries logged after it ({count})"
   target_left: "🎯 Target ≈ {target} kcal · <b>{left}</b> left"
   target_over: "🎯 Target ≈ {target} kcal · <b>{over}</b> over 🐷"
   protein: "🥩 Protein: {protein} of {target} g"

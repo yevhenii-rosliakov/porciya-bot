@@ -440,6 +440,7 @@ class MealPipeline:
                     burned_kcal=outcome.macros.burned_kcal,
                     fiber_g=outcome.macros.fiber_g,
                     source="screenshot",
+                    recorded_at=now_utc,
                 )
             elif isinstance(review, ActivityReview) and outcome.activity is not None:
                 numbers = None

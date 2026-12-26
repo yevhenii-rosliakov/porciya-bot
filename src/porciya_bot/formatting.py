@@ -65,7 +65,10 @@ def format_today(name: str, totals: DayTotals, lang: str, target: Targets | None
     else:
         lines.append(t("today.no_target", lang))
     if totals.source == "summary":
-        lines.append(t("today.source_summary", lang))
+        if totals.after_summary:
+            lines.append(t("today.source_summary_plus", lang, count=totals.after_summary))
+        else:
+            lines.append(t("today.source_summary", lang))
     return "\n".join(lines)
 
 

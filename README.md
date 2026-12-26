@@ -38,8 +38,9 @@ and today's running total (`/today`).
         food. If extraction gave up, the reviewer reads the screenshot itself. A screenshot
         alone is reviewed and stored too (if its numbers can't be read, nothing is stored).
       - **summary** — only a whole-day screenshot. Saved as that day's **daily summary**,
-        which replaces the sum of meals (and, if it shows them, the burned kcal and fibre)
-        for that day, and the day gets roasted. If it's posted before `SUMMARY_CUTOFF_HOUR` (04:00),
+        which replaces the sum of the meals logged before it (and, if it shows them, the
+        burned kcal and fibre), and the day gets roasted. Meals and workouts logged after it
+        on the same day are added on top. If it's posted before `SUMMARY_CUTOFF_HOUR` (04:00),
         it counts for the previous day.
       - **activity** — a workout screenshot (gym, cardio…). Saved as a workout; a share
         of the burned kcal (`WORKOUT_EATBACK`, half by default) goes into the day's budget,

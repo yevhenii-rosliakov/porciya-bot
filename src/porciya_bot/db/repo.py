@@ -234,7 +234,9 @@ async def upsert_daily_summary(
     burned_kcal: int = 0,
     fiber_g: int = 0,
     source: str = "screenshot",
+    recorded_at: datetime | None = None,
 ) -> DailySummary:
+    """Save the day's summary, replacing an earlier one. ``recorded_at`` defaults to now."""
     row = await session.get(DailySummary, (user_id, day))
     if row is None:
         row = DailySummary(user_id=user_id, date=day)
@@ -243,6 +245,7 @@ async def upsert_daily_summary(
     row.burned_kcal = burned_kcal
     row.fiber_g = fiber_g
     row.source = source
+    row.recorded_at = recorded_at or utcnow()
     await session.flush()
     return row
 
