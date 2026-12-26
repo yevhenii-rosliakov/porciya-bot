@@ -15,6 +15,7 @@ from .models import (
     DailySummary,
     Joke,
     Meal,
+    ScheduledPost,
     UsageEvent,
     User,
     WeightEntry,
@@ -366,6 +367,24 @@ async def weights(session: AsyncSession, user_id: int) -> list[WeightEntry]:
         .order_by(WeightEntry.recorded_at, WeightEntry.id)
     )
     return list((await session.execute(stmt)).scalars())
+
+
+# --- scheduled posts ----------------------------------------------------------------------
+
+
+async def last_scheduled_day(session: AsyncSession, chat_id: int, kind: str) -> date | None:
+    row = await session.get(ScheduledPost, (chat_id, kind))
+    return row.day if row else None
+
+
+async def set_scheduled_day(session: AsyncSession, chat_id: int, kind: str, day: date) -> None:
+    row = await session.get(ScheduledPost, (chat_id, kind))
+    if row is None:
+        session.add(ScheduledPost(chat_id=chat_id, kind=kind, day=day))
+    else:
+        row.day = day
+        row.handled_at = utcnow()
+    await session.flush()
 
 
 # --- changelog announcements ---------------------------------------------------------------

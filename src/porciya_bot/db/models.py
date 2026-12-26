@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -53,6 +54,8 @@ class User(Base):
     # Also read off ``about``: "none" | "pregnant" | "breastfeeding" | "medical". Anything
     # but "none" turns off the deficit and the protein upsell. NULL = not read yet.
     special_condition: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Shown in the evening digest and the weekly recap (/remind on, /remind off).
+    reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -168,6 +171,18 @@ class ChatAnnouncement(Base):
     announced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ScheduledPost(Base):
+    """The last day each scheduled post was handled for (posted, or found nothing to post)."""
+
+    __tablename__ = "scheduled_posts"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    # "digest" | "recap"
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    day: Mapped[date] = mapped_column(Date)
+    handled_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class UsageEvent(Base):
     """One paid analysis (a meal or a chat reply): backs the per-user hourly limit and the
     daily cap, so neither resets when the bot restarts. Pruned after a couple of days."""
@@ -181,6 +196,6 @@ class UsageEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger)
     chat_id: Mapped[int] = mapped_column(BigInteger)
-    # "meal" | "chat" | "meal_rev" (a meal re-analysed after a follow-up photo)
+    # "meal" | "chat" | "meal_rev" (a meal re-analysed after a follow-up photo) | "recap"
     kind: Mapped[str] = mapped_column(String(8))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

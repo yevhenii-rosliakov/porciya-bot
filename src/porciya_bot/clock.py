@@ -29,6 +29,14 @@ class DayClock:
         """[start, end) of ``day``, as naive UTC."""
         return self.start(day), self.start(day + timedelta(days=1))
 
+    def at(self, day: date, wall_time: time) -> datetime:
+        """That time on the clock within ``day``, as naive UTC. An hour before
+        ``start_hour`` is on the next calendar date: the end of ``day``."""
+        if wall_time.hour < self.start_hour:
+            day += timedelta(days=1)
+        local = datetime.combine(day, wall_time, tzinfo=self.tz)
+        return local.astimezone(UTC).replace(tzinfo=None)
+
     def day_of(self, utc: datetime) -> date:
         """The day a naive UTC moment belongs to: always the one whose ``bounds`` hold it."""
         day = self.local(utc).date()

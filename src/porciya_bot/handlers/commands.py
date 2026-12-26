@@ -27,7 +27,7 @@ from ..formatting import (
 )
 from ..i18n import t
 from ..leaderboard import leaderboard
-from ..maintenance import observed_maintenance
+from ..maintenance import day_targets
 from ..meal_buffer import BufferedMeal
 from ..pipeline import MealPipeline
 from ..profile import (
@@ -39,7 +39,6 @@ from ..profile import (
     parse_height,
     parse_sex,
     parse_weight,
-    targets,
     weight_change,
     weight_trend,
 )
@@ -80,16 +79,14 @@ def build_router(
     async def load_targets(
         session, user: User, entries: list, burned_today: int = 0
     ) -> Targets | None:
-        """Today's targets, on the observed maintenance when there's enough data."""
-        observed = await observed_maintenance(
-            session, user, entries, today(), clock, settings.workout_eatback
-        )
-        return targets(
+        return await day_targets(
+            session,
             user,
-            entries[-1].kg if entries else None,
+            entries,
+            today(),
+            clock,
             burned_today,
             eatback=settings.workout_eatback,
-            observed_maintenance=observed,
         )
 
     async def lang_for(message: Message) -> str:
@@ -138,6 +135,21 @@ def build_router(
         async with db.session() as session:
             standings = await leaderboard(session, message.chat.id, utcnow(), settings)
         await message.reply(format_top(standings, await lang_for(message)))
+
+    @router.message(Command("remind"))
+    async def cmd_remind(message: Message, command: CommandObject) -> None:
+        if message.from_user is None:
+            return
+        lang = await lang_for(message)
+        choice = (command.args or "").strip().lower()
+        if choice not in ("on", "off"):
+            await message.reply(t("remind.usage", lang))
+            return
+        async with db.session() as session:
+            user = await ensure_user(session, message)
+            user.reminders = choice == "on"
+            await session.commit()
+        await message.reply(t("remind.on" if choice == "on" else "remind.off", lang))
 
     @router.message(Command("forgetme"))
     async def cmd_forgetme(message: Message, command: CommandObject) -> None:

@@ -33,6 +33,7 @@ help:
     /today — what you ate today and what's left
     /week — your week
     /top — how everyone in this chat did over 7 days (no weights)
+    /remind off — leave me out of the evening and weekly posts (/remind on to come back)
     /lang uk or /lang en — language
     /chatid — this chat's ID
     /forgetme — delete all my data
@@ -81,6 +82,22 @@ top:
   row: "{place} <b>{name}</b>\n📅 {complete} · 🥩 {protein} · ⭐ {score} · 🍟 {junk} · 🏋️ {workouts}"
   legend: "<i>📅 complete days · 🥩 days with enough protein · ⭐ average meal score · 🍟 junk meals · 🏋️ workouts</i>"
 
+digest:
+  header: "🌙 <b>{date}: who ate how much</b>"
+  row: "• <b>{name}</b> — {numbers}"
+  kcal: "{kcal} kcal"
+  kcal_target: "{kcal} of {target} kcal"
+  protein: "P {protein} g"
+  protein_target: "P {protein} of {target} g"
+
+recap:
+  stale_weight: "⚖️ No weigh-in for over a week: {names}. The scales miss you — /weight 102"
+
+remind:
+  usage: "The evening digest and the weekly table in the group: <code>/remind off</code> leaves you out, <code>/remind on</code> brings you back."
+  "on": "🔔 OK, you're back in the evening digest and the weekly table."
+  "off": "🔕 OK, you won't be in the evening digest or the weekly table. To come back: <code>/remind on</code>"
+
 eat:
   usage: "Tell me what you ate: <code>/eat two eggs, buttered toast, latte</code>"
 
@@ -109,6 +126,7 @@ commands:
   sex: "Sex: /sex m or /sex f"
   activity: "Daily activity"
   about: "Tell about yourself"
+  remind: "Include me in the digests: on / off"
   lang: "Language: /lang uk or /lang en"
   chatid: "Chat ID"
   forgetme: "Delete my data"

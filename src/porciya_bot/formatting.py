@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from dataclasses import dataclass
 from datetime import date
 
 from .db.models import User, WeightEntry
@@ -146,6 +147,31 @@ def format_week(
         lines.append(t(key, lang, pct=abs(gap), meals=week.checked_meals))
     elif gap is not None:
         lines.append(t("week.photo_gap_ok", lang, meals=week.checked_meals))
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class DigestRow:
+    """One person's day in the evening digest."""
+
+    name: str
+    totals: DayTotals
+    target: Targets | None
+
+
+def format_digest(rows: list[DigestRow], day: date, lang: str) -> str:
+    lines = [t("digest.header", lang, date=day.strftime("%d.%m")), ""]
+    for r in rows:
+        kcal, protein = r.totals.kcal, r.totals.protein_g
+        parts = [
+            t("digest.kcal_target", lang, kcal=kcal, target=r.target.kcal)
+            if r.target
+            else t("digest.kcal", lang, kcal=kcal),
+            t("digest.protein_target", lang, protein=protein, target=r.target.protein_g)
+            if r.target and r.target.protein_g
+            else t("digest.protein", lang, protein=protein),
+        ]
+        lines.append(t("digest.row", lang, name=esc(r.name), numbers=" · ".join(parts)))
     return "\n".join(lines)
 
 

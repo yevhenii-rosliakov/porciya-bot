@@ -18,7 +18,7 @@ from .clock import DayClock
 from .db import stats
 from .db.models import User, WeightEntry
 from .db.stats import DayTotals
-from .profile import DEFAULT_WORKOUT_EATBACK, KCAL_PER_KG, bmr_kcal
+from .profile import DEFAULT_WORKOUT_EATBACK, KCAL_PER_KG, Targets, bmr_kcal, targets
 
 # Days of history looked at (the days before today: today isn't over yet).
 MAINTENANCE_WINDOW_DAYS = 28
@@ -93,3 +93,26 @@ async def observed_maintenance(
     _, end_utc = clock.bounds(today)
     window = [e for e in entries if clock.start(first) <= e.recorded_at < end_utc]
     return estimated_maintenance([d for _, d in days], window, bmr=bmr, eatback=eatback)
+
+
+async def day_targets(
+    session: AsyncSession,
+    user: User,
+    entries: list[WeightEntry],
+    today: date,
+    clock: DayClock,
+    burned_today: int = 0,
+    *,
+    eatback: float = DEFAULT_WORKOUT_EATBACK,
+) -> Targets | None:
+    """The person's targets for ``today``, on the observed maintenance when there's enough
+    data. ``entries`` are all of their weigh-ins, oldest first."""
+    return targets(
+        user,
+        entries[-1].kg if entries else None,
+        burned_today,
+        eatback=eatback,
+        observed_maintenance=await observed_maintenance(
+            session, user, entries, today, clock, eatback
+        ),
+    )

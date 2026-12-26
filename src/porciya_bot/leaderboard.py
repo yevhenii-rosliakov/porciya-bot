@@ -32,16 +32,22 @@ class Standing:
 
 
 async def leaderboard(
-    session: AsyncSession, chat_id: int, now: datetime, settings: Settings
+    session: AsyncSession,
+    chat_id: int,
+    now: datetime,
+    settings: Settings,
+    *,
+    reminded_only: bool = False,
 ) -> list[Standing]:
-    """People who logged something in this chat over the last ``DAYS`` days, best first."""
+    """People who logged something in this chat over the last ``DAYS`` days, best first;
+    ``reminded_only`` leaves out those who opted out of the scheduled posts."""
     clock = settings.clock
     today = clock.day_of(now)
     first = clock.start(today - timedelta(days=DAYS - 1))
     standings = []
     for user_id in await repo.logged_in_chat(session, chat_id, first):
         user = await repo.get_user(session, user_id)
-        if user is None:
+        if user is None or (reminded_only and not user.reminders):
             continue
         entries = await repo.weights(session, user_id)
         kg = entries[-1].kg if entries else None

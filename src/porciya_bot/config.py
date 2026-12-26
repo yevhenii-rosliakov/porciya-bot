@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
@@ -14,6 +14,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from .clock import DayClock
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
+Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+# In the order of ``date.weekday()``.
+WEEKDAYS: tuple[str, ...] = get_args(Weekday)
 
 
 def _default_resources_dir() -> Path:
@@ -87,6 +90,13 @@ class Settings(BaseSettings):
     # burned calories by 30–90%, so by default only half is eaten back.
     workout_eatback: float = Field(default=0.5, ge=0, le=1)
 
+    # Posts the bot makes on its own in every allowed group (see scheduler.py), in
+    # ``timezone``: the evening digest and, on one day of the week, the recap instead.
+    evening_digest_enabled: bool = True
+    evening_digest_hour: int = Field(default=21, ge=0, le=23)
+    weekly_recap_enabled: bool = True
+    weekly_recap_weekday: Weekday = "sunday"
+
     log_level: str = "INFO"
     health_port: int = 8080
 
@@ -109,6 +119,11 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise ValueError(f"unknown TIMEZONE {v!r}") from e
         return v
+
+    @field_validator("weekly_recap_weekday", mode="before")
+    @classmethod
+    def _lower(cls, v: object) -> object:
+        return v.strip().lower() if isinstance(v, str) else v
 
     @field_validator("log_level")
     @classmethod

@@ -1,4 +1,4 @@
-"""when a day summary was recorded and by which messages
+"""when a day summary was recorded and by which messages; scheduled posts
 
 Revision ID: 0007_tracking_fixes
 Revises: 0006_nutrition_fields
@@ -26,9 +26,23 @@ def upgrade() -> None:
             sa.Column("source_message_ids", sa.String(256), nullable=False, server_default="")
         )
         batch.add_column(sa.Column("reply_message_id", sa.BigInteger(), nullable=True))
+    with op.batch_alter_table("users") as batch:
+        batch.add_column(
+            sa.Column("reminders", sa.Boolean(), nullable=False, server_default=sa.text("1"))
+        )
+    op.create_table(
+        "scheduled_posts",
+        sa.Column("chat_id", sa.BigInteger(), primary_key=True, autoincrement=False),
+        sa.Column("kind", sa.String(16), primary_key=True),
+        sa.Column("day", sa.Date(), nullable=False),
+        sa.Column("handled_at", sa.DateTime(), nullable=False),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("scheduled_posts")
+    with op.batch_alter_table("users") as batch:
+        batch.drop_column("reminders")
     with op.batch_alter_table("daily_summaries") as batch:
         batch.drop_column("reply_message_id")
         batch.drop_column("source_message_ids")

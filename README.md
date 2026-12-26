@@ -118,6 +118,20 @@ or a day summary posted then, belongs to the evening before, and `/today` still 
   between people are ignored. In a private chat every text message gets an answer. Claude
   sees the person's meals and workouts logged today, so "what did I eat today?" works.
   Chat replies have their own `RATE_LIMIT_PER_HOUR` budget.
+- **Scheduled posts** (`scheduler.py`), in every group in `ALLOWED_CHAT_IDS`, on the bot's
+  `TIMEZONE`:
+  - **Evening digest** at `EVENING_DIGEST_HOUR`: a line per person who logged something in
+    the group today, kcal and protein against their targets, the same numbers as `/today`.
+    Nobody logged, no post.
+  - **Weekly recap** on `WEEKLY_RECAP_WEEKDAY` at the same hour, instead of that day's
+    digest: the `/top` table, the names of people whose last weigh-in is over 7 days old,
+    and a short comment by Claude ([`prompts/recap.md`](prompts/recap.md); one paid call per
+    group, counted toward `DAILY_ANALYSIS_CAP`). If the call fails, the table goes out alone.
+  - `/remind off` leaves a person out of both. `EVENING_DIGEST_ENABLED=false` and
+    `WEEKLY_RECAP_ENABLED=false` turn them off for the whole bot.
+  - What was handled last is stored per group, so a restart doesn't repeat a post. If the bot
+    was down at the hour, it posts once it's back, until the day ends
+    (`SUMMARY_CUTOFF_HOUR`).
 - **What's new.** On startup the bot posts the notes from [`changelog.yaml`](changelog.yaml)
   to each group in `ALLOWED_CHAT_IDS` that hasn't seen the newest release yet. The last
   announced version is stored per chat, so a plain restart posts nothing. **Add an entry at
@@ -149,6 +163,7 @@ recent jokes to the model so it doesn't repeat itself.
 | `/top` | The last 7 days for everyone who logged in this chat: complete days, days with the protein target hit, average meal score, junk meals, workouts. The numbers are each person's own, as in their `/week`; nobody's weight is shown |
 | `/eat …` | Log a meal described in words, no photo |
 | `/undo` | Delete a meal, workout or day summary (reply to its review), or your latest entry |
+| `/remind off` | Leave yourself out of the evening digest and the weekly recap (`/remind on` to come back) |
 | `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
 | `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before. Again on the same day replaces it; `/weight -` deletes the latest |
 | `/age 32` | Your age (18+) |
@@ -195,6 +210,8 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `UNDO_WINDOW_HOURS` | `24` | how far back plain `/undo` looks |
 | `SUMMARY_CUTOFF_HOUR` | `4` | the local hour (0–12) a new day starts at, for everything: meals, workouts, day summaries, `/today`, `/week`, targets. At 00:30 it's still the evening before. (Only `DAILY_ANALYSIS_CAP` follows calendar days.) |
 | `WORKOUT_EATBACK` | `0.5` | share (0–1) of workout kcal added to the day's calorie budget; trackers overstate burned calories |
+| `EVENING_DIGEST_ENABLED` / `EVENING_DIGEST_HOUR` | `true` / `21` | the evening post in each allowed group, at this local hour |
+| `WEEKLY_RECAP_ENABLED` / `WEEKLY_RECAP_WEEKDAY` | `true` / `sunday` | the weekly post, on this day (`monday`…`sunday`) at the same hour, instead of the digest |
 | `LOG_LEVEL` | `INFO` | JSON logs to stdout |
 | `HEALTH_PORT` | `8080` | `/healthz` (process alive), `/readyz` (DB reachable, polling started, `getMe` ok) |
 
@@ -218,7 +235,7 @@ model from config. No other code names a model.
 | review | `MODEL_REVIEW` | Sonnet | rate the plate against the logged macros, roast |
 | summary | `MODEL_SUMMARY` | Sonnet | roast a whole-day summary screenshot |
 | activity | `MODEL_ACTIVITY` | Sonnet | comment on a workout screenshot |
-| reply | `MODEL_REPLY` | Sonnet | not-food replies, replies to the bot, @mentions |
+| reply | `MODEL_REPLY` | Sonnet | not-food replies, replies to the bot, @mentions, the weekly recap's comment |
 | correct | `MODEL_CORRECT` | Sonnet | a reply under your meal's review: correct the meal or just answer |
 | profile | `MODEL_PROFILE` | Haiku | activity factors and weight goal from `/activity` and `/about` |
 
@@ -337,6 +354,7 @@ src/porciya_bot/
   maintenance.py   maintenance learned from logged intake and the weight trend
   profile_factors.py  activity factors and goal read off /activity and /about
   changelog.py     posts "what's new" once per release
+  scheduler.py     the evening digest and the weekly recap
   handlers/        photos.py, commands.py, chat.py
   db/              models.py, repo.py, stats.py
   ratelimit.py     per-user hourly limits and the daily cap, kept in the DB

@@ -68,6 +68,10 @@
         "undoWindowHours": { "type": "integer", "minimum": 1 },
         "summaryCutoffHour": { "type": "integer", "minimum": 0, "maximum": 12 },
         "workoutEatback": { "type": "number", "minimum": 0, "maximum": 1 },
+        "eveningDigestEnabled": { "type": "boolean" },
+        "eveningDigestHour": { "type": "integer", "minimum": 0, "maximum": 23 },
+        "weeklyRecapEnabled": { "type": "boolean" },
+        "weeklyRecapWeekday": { "type": "string", "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] },
         "logLevel": { "type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] }
       }
     },

@@ -60,6 +60,13 @@ config:
   summaryCutoffHour: 4
   # Share (0–1) of workout kcal added to the day's calorie budget (trackers overstate them).
   workoutEatback: 0.5
+  # Posts the bot makes on its own in every allowed group, in `timezone`: one line per person
+  # who logged something today, at this hour…
+  eveningDigestEnabled: true
+  eveningDigestHour: 21
+  # …and on this weekday (monday…sunday), instead, the week's table with a short comment.
+  weeklyRecapEnabled: true
+  weeklyRecapWeekday: sunday
   logLevel: INFO
 
 # Extra environment variables for the bot container.

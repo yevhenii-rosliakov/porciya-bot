@@ -32,6 +32,7 @@ help:
     /today — скільки з'їдено сьогодні і скільки ще можна
     /week — підсумок тижня
     /top — хто в цьому чаті як тримався за 7 днів (без ваги)
+    /remind off — не згадувати мене у вечірніх і тижневих підсумках (/remind on — повернути)
     /lang uk або /lang en — мова
     /chatid — ID цього чату
     /forgetme — видалити всі мої дані
@@ -80,6 +81,22 @@ top:
   row: "{place} <b>{name}</b>\n📅 {complete} · 🥩 {protein} · ⭐ {score} · 🍟 {junk} · 🏋️ {workouts}"
   legend: "<i>📅 повних днів · 🥩 днів із нормою білка · ⭐ середня оцінка страв · 🍟 фастфуду й солодкого · 🏋️ тренувань</i>"
 
+digest:
+  header: "🌙 <b>День, {date}: хто скільки наїв</b>"
+  row: "• <b>{name}</b> — {numbers}"
+  kcal: "{kcal} ккал"
+  kcal_target: "{kcal} з {target} ккал"
+  protein: "Б {protein} г"
+  protein_target: "Б {protein} з {target} г"
+
+recap:
+  stale_weight: "⚖️ Понад тиждень не ставали на ваги: {names}. Вони за вами скучили — /weight 102"
+
+remind:
+  usage: "Вечірній підсумок і тижнева таблиця в групі: <code>/remind off</code> — не згадувати тебе там, <code>/remind on</code> — повернути."
+  "on": "🔔 Ок, ти знову у вечірньому підсумку й тижневій таблиці."
+  "off": "🔕 Ок, у вечірньому підсумку й тижневій таблиці тебе не буде. Повернутись: <code>/remind on</code>"
+
 eat:
   usage: "Опиши, що з'їв(ла): <code>/eat два яйця, тост з маслом, кава з молоком</code>"
 
@@ -108,6 +125,7 @@ commands:
   sex: "Стать: /sex ч або /sex ж"
   activity: "Активність за день"
   about: "Розповісти про себе"
+  remind: "Згадувати мене в підсумках: on / off"
   lang: "Мова: /lang uk або /lang en"
   chatid: "ID чату"
   forgetme: "Видалити мої дані"

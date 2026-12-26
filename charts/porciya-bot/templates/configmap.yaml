@@ -37,5 +37,9 @@ data:
   UNDO_WINDOW_HOURS: {{ .Values.config.undoWindowHours | quote }}
   SUMMARY_CUTOFF_HOUR: {{ .Values.config.summaryCutoffHour | quote }}
   WORKOUT_EATBACK: {{ .Values.config.workoutEatback | quote }}
+  EVENING_DIGEST_ENABLED: {{ .Values.config.eveningDigestEnabled | quote }}
+  EVENING_DIGEST_HOUR: {{ .Values.config.eveningDigestHour | quote }}
+  WEEKLY_RECAP_ENABLED: {{ .Values.config.weeklyRecapEnabled | quote }}
+  WEEKLY_RECAP_WEEKDAY: {{ .Values.config.weeklyRecapWeekday | quote }}
   LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   HEALTH_PORT: {{ .Values.healthPort | quote }}

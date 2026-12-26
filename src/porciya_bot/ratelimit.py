@@ -29,8 +29,10 @@ KEEP_EVENTS = timedelta(days=2)
 
 # A re-analysis of a meal after a follow-up photo.
 REVISION = "meal_rev"
+# The comment under the weekly recap.
+RECAP = "recap"
 # Paid calls nobody should be limited for: they count toward the daily cap only.
-CAP_ONLY_KINDS = frozenset({REVISION})
+CAP_ONLY_KINDS = frozenset({REVISION, RECAP})
 
 
 class Verdict(StrEnum):
