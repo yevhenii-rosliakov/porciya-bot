@@ -17,6 +17,7 @@ help:
     • No photo: <code>/eat two eggs, buttered toast, latte</code> and I'll estimate it from the description.
     • Forgot to log something yesterday? Start with "yesterday": <code>/eat yesterday 19:30 borscht</code>, or the same in a photo's caption (without a time it's noon).
     • Got the portion wrong? Reply to my review: "it was half", "it's 450 kcal" and I'll recount.
+    • The same goes for workouts: "it was 40 minutes", "burned 300".
     • Logged the wrong thing? /undo as a reply to my review (or just /undo for your last entry).
     • Reply to my messages or mention me with @ and I'll answer.
 
@@ -27,6 +28,7 @@ help:
     /activity desk job, gym 3×/week — your daily activity
     /about want to lose 10 kg — goals, restrictions, anything
     /weight 102 — log your weight (I'll show what you lost or gained); got it wrong? Send it again, or <code>/weight -</code>
+    /tz Europe/Kyiv — your timezone, if you don't live on the bot's time
     /profile — what I know about you
     To clear a field: <code>/about -</code>, <code>/height -</code> etc.
 
@@ -131,6 +133,7 @@ commands:
   sex: "Sex: /sex m or /sex f"
   activity: "Daily activity"
   about: "Tell about yourself"
+  tz: "My timezone: /tz Europe/Kyiv"
   remind: "Include me in the digests: on / off"
   lang: "Language: /lang uk or /lang en"
   chatid: "Chat ID"
@@ -166,7 +169,9 @@ profile:
   goal_maintain: "maintenance"
   saved: "✍️ Saved. I'll remember."
   cleared: "🧽 Cleared."
-  age_usage: "Send your age as a number: <code>/age 32</code>"
+  timezone: "🕒 Timezone: {timezone}"
+  timezone_usage: "Send your timezone: <code>/tz Europe/Kyiv</code>. I'll count your days by it.\nClear (back to the bot's time): <code>/tz -</code>"
+  age_usage: "Send your age as a number: <code>/age 32</code>\nClear: <code>/age -</code>"
   age_adult_only: "🔞 This bot is for adults (18+): its calorie and protein targets are adult formulas. For teenagers, work them out with a doctor."
   height_cm_usage: "Send your height in cm: <code>/height 180</code>\nClear: <code>/height -</code>"
   sex_usage: "Send your sex: <code>/sex m</code> or <code>/sex f</code>. I need it to compute your calorie needs.\nClear: <code>/sex -</code>"
@@ -196,6 +201,8 @@ alcohol_line: "Alcohol: <b>{alcohol} g</b>"
 # Appended when something is logged for yesterday.
 backdated_line: "📅 Logged for yesterday: <b>{when}</b>"
 # Appended when a reply corrects a stored meal.
+activity_corrected_line: "✏️ Burned: was {old} → now <b>{kcal} kcal</b>"
+activity_corrected_minutes: " · {minutes} min"
 corrected_line: "✏️ Was {old} → now <b>{kcal} kcal</b>\nProtein: <b>{protein} g</b>\nFat: <b>{fat} g</b>\nCarbs: <b>{carbs} g</b>"
 
 whatsnew:
@@ -209,7 +216,7 @@ errors:
   unreadable_screenshot: "🔍 Can't read the numbers on the screenshot. Send a clearer one where the kcal are visible."
   rate_limited: "⏳ Whoa, that's the hourly meal limit ({limit})! Give me (and your stomach) a break."
   unsupported_image: "🖼 I can't read this image format (HEIC etc.). Send it as a regular photo, not as a file, and Telegram will convert it."
-  image_too_large: "🐘 The image is too big (over 5 MB). Send it as a regular photo, not as a file."
+  image_too_large: "🐘 The image is too big (over 5 MB) and I couldn't shrink it. Send it as a regular photo, not as a file."
   daily_cap: "🧯 I've used up today's review limit for the whole chat. We'll carry on tomorrow; count it yourself for now."
   download: "📥 Couldn't download the photo. Try again."
   chat_api: "🔌 My brain is temporarily offline. Write again a bit later."

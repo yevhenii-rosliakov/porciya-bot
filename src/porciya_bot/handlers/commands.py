@@ -13,6 +13,7 @@ from aiogram.types import Message
 from .. import i18n
 from ..analyzer import Analyzer
 from ..backdate import split_backdate
+from ..clock import DayClock
 from ..config import Settings
 from ..db import repo, stats
 from ..db.models import DailySummary, Meal, User, utcnow
@@ -39,6 +40,7 @@ from ..profile import (
     parse_age,
     parse_height,
     parse_sex,
+    parse_timezone,
     parse_weight,
     weight_change,
     weight_trend,
@@ -53,10 +55,11 @@ def build_router(
 ) -> Router:
     router = Router(name="commands")
 
-    clock = settings.clock
+    def clock_of(user: User) -> DayClock:
+        return settings.clock_for(user.timezone)
 
-    def today() -> date:
-        return clock.day_of(utcnow())
+    def today_of(user: User) -> date:
+        return clock_of(user).day_of(utcnow())
 
     def lang_of(user: User | None) -> str:
         return (user.language if user else None) or settings.default_language
@@ -84,8 +87,8 @@ def build_router(
             session,
             user,
             entries,
-            today(),
-            clock,
+            today_of(user),
+            clock_of(user),
             burned_today,
             eatback=settings.workout_eatback,
         )
@@ -109,7 +112,7 @@ def build_router(
             return
         async with db.session() as session:
             user = await ensure_user(session, message)
-            totals = await stats.daily_totals(session, user.id, today(), clock)
+            totals = await stats.daily_totals(session, user.id, today_of(user), clock_of(user))
             entries = await repo.weights(session, user.id)
             target = await load_targets(session, user, entries, totals.burned_kcal)
             await session.commit()
@@ -123,7 +126,7 @@ def build_router(
             user = await ensure_user(session, message)
             entries = await repo.weights(session, user.id)
             bmr = bmr_kcal(user, entries[-1].kg if entries else None)
-            week = await stats.week_stats(session, user.id, today(), clock, bmr=bmr)
+            week = await stats.week_stats(session, user.id, today_of(user), clock_of(user), bmr=bmr)
             # The target without workouts: the week's burned kcal are shown on their own line.
             target = await load_targets(session, user, entries)
             await session.commit()
@@ -256,19 +259,12 @@ def build_router(
     async def cmd_age(message: Message, command: CommandObject) -> None:
         if message.from_user is None:
             return
-        age = parse_age(command.args)
-        lang = await lang_for(message)
-        if age is None:
+        if age_too_young(command.args):
             # A real age under 18 gets its own answer: the usage hint would read as "you
             # typed it wrong".
-            key = "profile.age_adult_only" if age_too_young(command.args) else "profile.age_usage"
-            await message.reply(t(key, lang))
+            await message.reply(t("profile.age_adult_only", await lang_for(message)))
             return
-        async with db.session() as session:
-            user = await ensure_user(session, message)
-            user.age = age
-            await session.commit()
-        await message.reply(t("profile.saved", lang))
+        await set_parsed_field(message, command, "age", parse_age)
 
     async def set_parsed_field(
         message: Message, command: CommandObject, field: str, parse: Callable[[str], Any]
@@ -295,6 +291,10 @@ def build_router(
     @router.message(Command("sex"))
     async def cmd_sex(message: Message, command: CommandObject) -> None:
         await set_parsed_field(message, command, "sex", parse_sex)
+
+    @router.message(Command("tz"))
+    async def cmd_tz(message: Message, command: CommandObject) -> None:
+        await set_parsed_field(message, command, "timezone", parse_timezone)
 
     async def set_text_field(message: Message, command: CommandObject, field: str) -> None:
         """Free text that also feeds the daily target (activity factors, weight goal)."""
@@ -337,6 +337,7 @@ def build_router(
         async with db.session() as session:
             user = await ensure_user(session, message)
             # One weigh-in a day: a second one is a typo being fixed.
+            clock = clock_of(user)
             start, end = clock.bounds(clock.day_of(now))
             same_day = [
                 e for e in await repo.weights(session, user.id) if start <= e.recorded_at < end
@@ -364,7 +365,7 @@ def build_router(
         if not entries:
             await message.reply(t("weight.nothing", lang))
             return
-        day = clock.day_of(entries[-1].recorded_at).strftime("%d.%m")
+        day = clock_of(user).day_of(entries[-1].recorded_at).strftime("%d.%m")
         await message.reply(t("weight.deleted", lang, kg=fmt_kg(entries[-1].kg), date=day))
 
     return router

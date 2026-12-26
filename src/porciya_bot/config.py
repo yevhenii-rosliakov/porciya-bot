@@ -138,6 +138,15 @@ class Settings(BaseSettings):
     def clock(self) -> DayClock:
         return DayClock(self.tz, self.summary_cutoff_hour)
 
+    def clock_for(self, timezone: str | None) -> DayClock:
+        """The clock of a user with their own /tz; the bot's without one."""
+        if not timezone:
+            return self.clock
+        try:
+            return DayClock(ZoneInfo(timezone), self.summary_cutoff_hour)
+        except ZoneInfoNotFoundError, ValueError, OSError:
+            return self.clock  # a zone this system's tzdata doesn't have
+
     @property
     def db_url(self) -> str:
         return f"sqlite+aiosqlite:///{self.db_path}"

@@ -38,6 +38,7 @@ from .db import repo, stats
 from .db.models import Activity, DailySummary, Meal, utcnow
 from .db.repo import Database
 from .i18n import t
+from .images import shrink
 from .maintenance import observed_maintenance
 from .meal_buffer import BufferedMeal
 from .profile import profile_payload
@@ -101,6 +102,8 @@ class MealPipeline:
         self.quota = quota
         self._locks: dict[str, asyncio.Lock] = {}
         self._state: dict[str, _MealState] = {}
+        # One big image at a time: decoding several at once could run the pod out of memory.
+        self._shrinking = asyncio.Lock()
         # Over-long messages: (chat, first part's id) → the ids of the other parts.
         self._tails: dict[tuple[int, int], list[int]] = {}
 
@@ -196,13 +199,16 @@ class MealPipeline:
             if buf is None:
                 continue
             data = buf.read()
+            media_type = item.media_type
             if len(data) > MAX_IMAGE_BYTES:
-                log.info("image too large, skipped", extra={"chat_id": meal.chat_id})
-                skipped = "errors.image_too_large"
-                continue
-            images.append(
-                ImageData(base64.standard_b64encode(data).decode("ascii"), item.media_type)
-            )
+                async with self._shrinking:
+                    smaller = await asyncio.to_thread(shrink, data, MAX_IMAGE_BYTES)
+                if smaller is None:
+                    log.info("image too large, skipped", extra={"chat_id": meal.chat_id})
+                    skipped = "errors.image_too_large"
+                    continue
+                data, media_type = smaller, "image/jpeg"
+            images.append(ImageData(base64.standard_b64encode(data).decode("ascii"), media_type))
         return images, skipped
 
     async def user_language(self, user_id: int) -> str:
@@ -272,11 +278,6 @@ class MealPipeline:
             return
 
         now_utc = utcnow()
-        # When it was eaten (or done), and the day it counts for.
-        event_at, day = now_utc, s.clock.day_of(now_utc)
-        if yesterday_at is not None:
-            day -= timedelta(days=1)
-            event_at = s.clock.at(day, yesterday_at)
         # A revision replaces whatever the earlier pass stored (a meal or a workout).
         replaced_id = prev.meal_id if prev else None
         replaced_activity_id = prev.activity_id if prev else None
@@ -290,11 +291,17 @@ class MealPipeline:
                 username=meal.username,
             )
             lang = user.language or s.default_language
+            clock = s.clock_for(user.timezone)
+            # When it was eaten (or done), and the day it counts for.
+            event_at, day = now_utc, clock.day_of(now_utc)
+            if yesterday_at is not None:
+                day -= timedelta(days=1)
+                event_at = clock.at(day, yesterday_at)
             before = await stats.daily_totals(
                 session,
                 user.id,
                 day,
-                s.clock,
+                clock,
                 exclude_meal_id=replaced_id,
                 exclude_activity_id=replaced_activity_id,
             )
@@ -306,7 +313,7 @@ class MealPipeline:
                 burned_today=before.burned_kcal,
                 eatback=s.workout_eatback,
                 observed_maintenance=await observed_maintenance(
-                    session, user, entries, day, s.clock, s.workout_eatback
+                    session, user, entries, day, clock, s.workout_eatback
                 ),
             )
             previous = (
@@ -324,7 +331,7 @@ class MealPipeline:
         ctx = MealContext(
             language=t("language_name", lang),
             first_name=meal.first_name,
-            local_time=s.clock.local(event_at).strftime("%Y-%m-%d %H:%M (%A)"),
+            local_time=clock.local(event_at).strftime("%Y-%m-%d %H:%M (%A)"),
             caption=caption,
             for_yesterday=yesterday_at is not None,
             today_before={

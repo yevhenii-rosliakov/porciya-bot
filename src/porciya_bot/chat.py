@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 
 from aiogram import Bot
@@ -12,10 +13,16 @@ from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
 
-from .analyzer import Analyzer, AnalyzerError, ChatContext, MealCorrection
+from .analyzer import (
+    ActivityCorrection,
+    Analyzer,
+    AnalyzerError,
+    ChatContext,
+    MealCorrection,
+)
 from .config import Settings
 from .db import repo, stats
-from .db.models import Meal, utcnow
+from .db.models import Activity, Meal, utcnow
 from .db.repo import Database
 from .i18n import t
 from .maintenance import observed_maintenance
@@ -123,12 +130,13 @@ class ChatResponder:
                 quoted_author = target.from_user.first_name or ""
 
         now = utcnow()
-        now_local, today = s.clock.local(now), s.clock.day_of(now)
-        own_meal: Meal | None = None
+        own_entry: Meal | Activity | None = None
         async with self.db.session() as session:
             user = await repo.get_user(session, u.id)
-            totals = await stats.daily_totals(session, u.id, today, s.clock)
-            start, end = s.clock.bounds(today)
+            clock = s.clock_for(user.timezone if user else None)
+            now_local, today = clock.local(now), clock.day_of(now)
+            totals = await stats.daily_totals(session, u.id, today, clock)
+            start, end = clock.bounds(today)
             meals = await repo.meals_between(session, start, end, user_id=u.id)
             workouts = await repo.activities_between(session, start, end, user_id=u.id)
             entries = await repo.weights(session, u.id)
@@ -138,14 +146,14 @@ class ChatResponder:
                 burned_today=totals.burned_kcal,
                 eatback=s.workout_eatback,
                 observed_maintenance=await observed_maintenance(
-                    session, user, entries, today, s.clock, s.workout_eatback
+                    session, user, entries, today, clock, s.workout_eatback
                 ),
             )
             if bot_message and target is not None:
                 entry = await repo.entry_for_message(session, chat_id, target.message_id)
-                # Only the person who ate it can correct a meal.
-                if isinstance(entry, Meal) and entry.user_id == u.id:
-                    own_meal = entry
+                # Only the person who ate it (or trained) can correct it.
+                if isinstance(entry, Meal | Activity) and entry.user_id == u.id:
+                    own_entry = entry
 
         ctx = ChatContext(
             language=t("language_name", lang),
@@ -168,7 +176,7 @@ class ChatResponder:
             },
             today_meals=[
                 {
-                    "time": s.clock.local(m.eaten_at).strftime("%H:%M"),
+                    "time": clock.local(m.eaten_at).strftime("%H:%M"),
                     "dish": m.dish,
                     "kcal": m.kcal,
                     "protein_g": m.protein_g,
@@ -179,7 +187,7 @@ class ChatResponder:
             ],
             today_workouts=[
                 {
-                    "time": s.clock.local(a.done_at).strftime("%H:%M"),
+                    "time": clock.local(a.done_at).strftime("%H:%M"),
                     "description": a.description,
                     "minutes": a.minutes,
                     "kcal_burned": a.kcal_burned,
@@ -188,8 +196,11 @@ class ChatResponder:
             ],
             profile=profile,
         )
-        if own_meal is not None:
-            await self._answer_about_meal(message, ctx, own_meal, lang)
+        if isinstance(own_entry, Meal):
+            await self._answer_about_meal(message, ctx, own_entry, lang)
+            return
+        if isinstance(own_entry, Activity):
+            await self._answer_about_workout(message, ctx, own_entry, lang)
             return
         try:
             reply = await self.analyzer.chat(ctx)
@@ -223,18 +234,8 @@ class ChatResponder:
             "estimated_kcal_from_photo": meal.estimated_kcal,
             "health_score": meal.health_score,
         }
-        try:
-            answer = await self.analyzer.correct(ctx, stored)
-        except AnalyzerError as e:
-            log.error("correction failed", extra={"chat_id": chat_id, "err": str(e)})
-            await self.pipeline.send_html(
-                chat_id, t("errors.chat_api", lang), reply_to=message.message_id
-            )
-            return
+        answer = await self._ask(self.analyzer.correct(ctx, stored), message, lang)
         if answer is None:
-            await self.pipeline.send_html(
-                chat_id, t("errors.chat_unparsed", lang), reply_to=message.message_id
-            )
             return
         text = answer.reply_text
         if answer.is_correction:
@@ -255,6 +256,60 @@ class ChatResponder:
             "meal reply answered",
             extra={"chat_id": chat_id, "corrected": answer.is_correction},
         )
+
+    async def _ask[A](self, call: Awaitable[A | None], message: Message, lang: str) -> A | None:
+        """The model's answer; without a usable one the person is told and it's None."""
+        chat_id = message.chat.id
+        try:
+            answer = await call
+        except AnalyzerError as e:
+            log.error("correction failed", extra={"chat_id": chat_id, "err": str(e)})
+            await self.pipeline.send_html(
+                chat_id, t("errors.chat_api", lang), reply_to=message.message_id
+            )
+            return None
+        if answer is None:
+            await self.pipeline.send_html(
+                chat_id, t("errors.chat_unparsed", lang), reply_to=message.message_id
+            )
+        return answer
+
+    async def _answer_about_workout(
+        self, message: Message, ctx: ChatContext, workout: Activity, lang: str
+    ) -> None:
+        """The same under the person's own workout ("it was 40 minutes", "burned 300")."""
+        chat_id = message.chat.id
+        stored = {
+            "description": workout.description,
+            "minutes": workout.minutes,
+            "kcal_burned": workout.kcal_burned,
+        }
+        answer = await self._ask(self.analyzer.correct_activity(ctx, stored), message, lang)
+        if answer is None:
+            return
+        text = answer.reply_text
+        if answer.is_correction:
+            await self._apply_to_workout(workout.id, answer)
+            text += "\n\n" + t(
+                "activity_corrected_line", lang, old=workout.kcal_burned, kcal=answer.kcal_burned
+            )
+            if answer.minutes:
+                text += t("activity_corrected_minutes", lang, minutes=answer.minutes)
+        await self.pipeline.send_html(chat_id, text, reply_to=message.message_id)
+        log.info(
+            "workout reply answered",
+            extra={"chat_id": chat_id, "corrected": answer.is_correction},
+        )
+
+    async def _apply_to_workout(self, activity_id: int, c: ActivityCorrection) -> None:
+        async with self.db.session() as session:
+            row = await session.get(Activity, activity_id)
+            if row is None:  # undone meanwhile
+                return
+            if c.description.strip():
+                row.description = c.description.strip()[:256]
+            row.minutes, row.kcal_burned = c.minutes, c.kcal_burned
+            await session.commit()
 
     async def _apply(self, meal_id: int, c: MealCorrection) -> None:
         async with self.db.session() as session:

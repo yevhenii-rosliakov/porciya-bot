@@ -152,14 +152,21 @@ class Scheduler:
         return format_digest(sorted(rows, key=lambda r: r.name), day, lang)
 
     async def _people_today(self, session: AsyncSession, chat_id: int, now: datetime) -> list[User]:
-        clock = self.settings.clock
-        logged = await repo.logged_in_chat(session, chat_id, clock.start(clock.day_of(now)))
-        users = [await repo.get_user(session, user_id) for user_id in logged]
-        return [u for u in users if u is not None and u.reminders]
+        """Those with an entry here since their own day started."""
+        people = []
+        logged = await repo.logged_in_chat(session, chat_id, now - timedelta(days=2))
+        for user_id, newest in logged.items():
+            user = await repo.get_user(session, user_id)
+            if user is None or not user.reminders:
+                continue
+            clock = self.settings.clock_for(user.timezone)
+            if newest >= clock.start(clock.day_of(now)):
+                people.append(user)
+        return people
 
     async def _digest_row(self, session: AsyncSession, user: User, now: datetime) -> DigestRow:
         """The same numbers the person's /today shows."""
-        clock = self.settings.clock
+        clock = self.settings.clock_for(user.timezone)
         today = clock.day_of(now)
         totals = await stats.daily_totals(session, user.id, today, clock)
         target = await day_targets(

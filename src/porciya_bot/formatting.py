@@ -275,6 +275,8 @@ def format_profile(
         weight=weight,
     )
     extra = [line for line in (format_trend(trend, lang),) if line]
+    if user and user.timezone:
+        extra.append(t("profile.timezone", lang, timezone=esc(user.timezone)))
     if target is not None:
         extra.append(
             t(

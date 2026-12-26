@@ -53,6 +53,7 @@ BOT_COMMANDS = [
     "sex",
     "activity",
     "about",
+    "tz",
     "remind",
     "lang",
     "chatid",

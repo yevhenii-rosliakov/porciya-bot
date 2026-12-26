@@ -274,6 +274,27 @@ class MealCorrection(BaseModel):
         return _non_empty(v)
 
 
+class ActivityCorrection(BaseModel):
+    """Answer to a reply under a workout's review: a correction of it, or just talk."""
+
+    # True only when the person says the stored workout is wrong and how it really was.
+    is_correction: bool
+    description: str = ""
+    minutes: int = Field(default=0, ge=0)
+    kcal_burned: int = Field(default=0, ge=0)
+    reply_text: str
+
+    @field_validator("minutes", "kcal_burned", mode="before")
+    @classmethod
+    def _round(cls, v: Any) -> Any:
+        return _nonneg_int(v)
+
+    @field_validator("reply_text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        return _non_empty(v)
+
+
 class ProfileFactors(BaseModel):
     """Read off the free-text /activity and /about."""
 
@@ -474,6 +495,19 @@ CORRECT_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+CORRECT_ACTIVITY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "is_correction": {"type": "boolean"},
+        "description": {"type": "string"},
+        "minutes": {"type": "integer"},
+        "kcal_burned": {"type": "integer"},
+        "reply_text": {"type": "string"},
+    },
+    "required": ["is_correction", "description", "minutes", "kcal_burned", "reply_text"],
+    "additionalProperties": False,
+}
+
 PROFILE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -642,6 +676,7 @@ class Prompts:
     extract_activity: str
     activity: str
     correct: str
+    correct_activity: str
     profile: str
     recap: str
 
@@ -661,6 +696,7 @@ class Prompts:
             extract_activity=read("extract_activity.md"),
             activity=read("activity.md"),
             correct=read("correct.md"),
+            correct_activity=read("correct_activity.md"),
             profile=read("profile.md"),
             recap=read("recap.md"),
         )
@@ -929,18 +965,44 @@ class Analyzer:
         None if the output was unusable (the caller then answers as a plain chat reply).
         Raises AnalyzerError if the API is unavailable after the SDK's retries.
         """
+        return await self._correct(
+            ctx, "meal", meal, self.prompts.correct, CORRECT_SCHEMA, MealCorrection
+        )
+
+    async def correct_activity(
+        self, ctx: ChatContext, workout: dict[str, Any]
+    ) -> ActivityCorrection | None:
+        """The same for a reply under a workout's review."""
+        return await self._correct(
+            ctx,
+            "workout",
+            workout,
+            self.prompts.correct_activity,
+            CORRECT_ACTIVITY_SCHEMA,
+            ActivityCorrection,
+        )
+
+    async def _correct[M: BaseModel](
+        self,
+        ctx: ChatContext,
+        what: str,
+        stored: dict[str, Any],
+        task_prompt: str,
+        schema: dict[str, Any],
+        model: type[M],
+    ) -> M | None:
         prompt = (
-            "The meal as stored now (JSON):\n"
-            f"{json.dumps(meal, ensure_ascii=False, indent=1)}\n\n{ctx.to_prompt()}"
+            f"The {what} as stored now (JSON):\n"
+            f"{json.dumps(stored, ensure_ascii=False, indent=1)}\n\n{ctx.to_prompt()}"
         )
         response = await self.llm.call(
             Task.CORRECT,
-            system=self._persona(self.prompts.correct, ctx.language),
+            system=self._persona(task_prompt, ctx.language),
             content=[{"type": "text", "text": prompt}],
-            schema=CORRECT_SCHEMA,
+            schema=schema,
         )
         try:
-            return _parse(response, MealCorrection)
+            return _parse(response, model)
         except InvalidOutput as e:
             log.warning("correction unusable", extra={"reason": str(e)})
             return None

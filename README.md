@@ -101,8 +101,9 @@ or a day summary posted then, belongs to the evening before, and `/today` still 
 - **Corrections.** A reply under the bot's review of *your own* meal goes to the `correct`
   task. If it gives facts ("it was half", "no oil", "it's 450 kcal"), the stored meal is
   recomputed (`macros_source = corrected`) and the reply shows the old and new kcal.
-  Anything else gets a normal chat answer. Replies under someone else's meal never change
-  it.
+  Anything else gets a normal chat answer. A reply under your own workout works the same way
+  ("it was 40 minutes", "burned 300"). Replies under someone else's meal or workout never
+  change it.
 - **Undo.** `/undo` as a reply to the bot's review (or to your own photo) deletes that meal,
   workout or day summary (the day is then counted from its meals again). Plain `/undo` deletes your latest entry in this chat from the last
   `UNDO_WINDOW_HOURS`.
@@ -170,11 +171,12 @@ recent jokes to the model so it doesn't repeat itself.
 | `/remind off` | Leave yourself out of the evening digest and the weekly recap (`/remind on` to come back) |
 | `/lang en` | Language for you (`uk`, `en`); the reviews follow it too |
 | `/weight 102` | Save your weight; prints the change since last time and since the start, and the 30-day average vs the 30 days before. Again on the same day replaces it; `/weight -` deletes the latest |
-| `/age 32` | Your age (18+) |
+| `/age 32` | Your age (18+; `/age -` clears it) |
 | `/sex ч` / `/sex ж` | Your sex, for the BMR formula (`/sex -` clears it) |
 | `/height 180` | Your height in cm (`/height -` clears it) |
 | `/activity …` | Your daily activity, free text (`/activity -` clears it) |
 | `/about …` | Anything about yourself: goals, restrictions (`/about -` clears it) |
+| `/tz Europe/Kyiv` | Your timezone, for your day boundaries everywhere (`/tz -` goes back to `TIMEZONE`). Scheduled posts still go out on the bot's time |
 | `/profile` | What the bot knows about you, your targets (calories, protein range, fibre) and weight trend |
 | `/chatid` | Show the chat ID |
 | `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
@@ -205,7 +207,7 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `ALLOWED_CHAT_IDS` | empty | comma-separated group IDs |
 | `ALLOW_PRIVATE` | `false` | |
 | `DB_PATH` | `/data/porciya.db` | |
-| `TIMEZONE` | `Europe/Warsaw` | sets day boundaries, together with `SUMMARY_CUTOFF_HOUR` |
+| `TIMEZONE` | `Europe/Warsaw` | sets day boundaries, together with `SUMMARY_CUTOFF_HOUR`, for everyone without a `/tz` of their own, and the time of scheduled posts |
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
 | `MEAL_WINDOW_SECONDS` / `DEBOUNCE_SECONDS` | `60` / `5` | |
 | `RESEND_WINDOW_MINUTES` | `120` | a meal resent with corrections within this time replaces the earlier one instead of counting twice; `0` turns it off |
@@ -221,8 +223,9 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 
 The logs never include image data, secrets or full model output. Images are never saved.
 Claude reads JPEG, PNG, GIF and WebP. An image in another format (HEIC sent "as a file" from
-an iPhone, for example) or over 5 MB is skipped, and if nothing usable is left the bot asks
-for it to be sent as a regular photo, which Telegram converts to JPEG.
+an iPhone, for example) is skipped. One over 5 MB is downscaled in memory, and skipped only if
+that fails. If nothing usable is left the bot asks for it to be sent as a regular photo, which
+Telegram converts to JPEG.
 
 `ANTHROPIC_MODEL` is gone: set the `MODEL_*` variables instead (an old `ANTHROPIC_MODEL` is
 ignored).
@@ -240,7 +243,7 @@ model from config. No other code names a model.
 | summary | `MODEL_SUMMARY` | Sonnet | roast a whole-day summary screenshot |
 | activity | `MODEL_ACTIVITY` | Sonnet | comment on a workout screenshot |
 | reply | `MODEL_REPLY` | Sonnet | not-food replies, replies to the bot, @mentions, the weekly recap's comment |
-| correct | `MODEL_CORRECT` | Sonnet | a reply under your meal's review: correct the meal or just answer |
+| correct | `MODEL_CORRECT` | Sonnet | a reply under your meal's or workout's review: correct it or just answer |
 | profile | `MODEL_PROFILE` | Haiku | activity factors and weight goal from `/activity` and `/about` |
 
 In Helm these are `config.models.*` and `config.extractMinConfidence`.
@@ -363,6 +366,7 @@ src/porciya_bot/
   handlers/        photos.py, commands.py, chat.py
   db/              models.py, repo.py, stats.py
   ratelimit.py     per-user hourly limits and the daily cap, kept in the DB
+  images.py        downscales images over 5 MB
   split.py         splits messages over Telegram's length limit
   health.py, access.py, formatting.py, backup.py, migrate.py
 migrations/        Alembic

@@ -1,4 +1,4 @@
-"""when entries were logged; a day summary's messages; scheduled posts
+"""when entries were logged; a day summary's messages; scheduled posts; user timezone
 
 Revision ID: 0007_tracking_fixes
 Revises: 0006_nutrition_fields
@@ -34,6 +34,7 @@ def upgrade() -> None:
         batch.add_column(
             sa.Column("reminders", sa.Boolean(), nullable=False, server_default=sa.text("1"))
         )
+        batch.add_column(sa.Column("timezone", sa.String(64), nullable=True))
     op.create_table(
         "scheduled_posts",
         sa.Column("chat_id", sa.BigInteger(), primary_key=True, autoincrement=False),
@@ -46,6 +47,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("scheduled_posts")
     with op.batch_alter_table("users") as batch:
+        batch.drop_column("timezone")
         batch.drop_column("reminders")
     for table in ("activities", "meals"):
         with op.batch_alter_table(table) as batch:

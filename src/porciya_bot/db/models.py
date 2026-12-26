@@ -56,6 +56,8 @@ class User(Base):
     special_condition: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Shown in the evening digest and the weekly recap (/remind on, /remind off).
     reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    # IANA name (/tz) for this person's day boundaries; NULL: the bot's TIMEZONE.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
