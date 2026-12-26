@@ -571,6 +571,9 @@ class ChatContext:
     quoted_message: str = ""
     quoted_author: str = ""
     today_total: dict[str, int] = field(default_factory=dict)
+    # Everything logged today, oldest first (local time, dish, kcal, protein, type, score).
+    today_meals: list[dict[str, Any]] = field(default_factory=list)
+    today_workouts: list[dict[str, Any]] = field(default_factory=list)
     profile: dict[str, Any] = field(default_factory=dict)
 
     def to_prompt(self) -> str:
@@ -580,6 +583,8 @@ class ChatContext:
             "user_profile": self.profile or "(not filled in)",
             "local_time": self.local_time,
             "user_today_total": self.today_total,
+            "user_today_meals": self.today_meals,
+            "user_today_workouts": self.today_workouts,
         }
         parts = ["Context (JSON):", json.dumps(payload, ensure_ascii=False, indent=1), ""]
         if self.bot_message:

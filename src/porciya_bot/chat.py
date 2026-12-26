@@ -128,6 +128,9 @@ class ChatResponder:
         async with self.db.session() as session:
             user = await repo.get_user(session, u.id)
             totals = await stats.daily_totals(session, u.id, today, s.clock)
+            start, end = s.clock.bounds(today)
+            meals = await repo.meals_between(session, start, end, user_id=u.id)
+            workouts = await repo.activities_between(session, start, end, user_id=u.id)
             entries = await repo.weights(session, u.id)
             profile = profile_payload(
                 user,
@@ -161,7 +164,28 @@ class ChatResponder:
                 "alcohol_g": totals.alcohol_g,
                 "meals_logged": totals.meals,
                 "burned_kcal": totals.burned_kcal,
+                "from_daily_summary_screenshot": totals.source == "summary",
             },
+            today_meals=[
+                {
+                    "time": s.clock.local(m.eaten_at).strftime("%H:%M"),
+                    "dish": m.dish,
+                    "kcal": m.kcal,
+                    "protein_g": m.protein_g,
+                    "meal_type": m.meal_type or "main",
+                    "health_score": m.health_score,
+                }
+                for m in meals
+            ],
+            today_workouts=[
+                {
+                    "time": s.clock.local(a.done_at).strftime("%H:%M"),
+                    "description": a.description,
+                    "minutes": a.minutes,
+                    "kcal_burned": a.kcal_burned,
+                }
+                for a in workouts
+            ],
             profile=profile,
         )
         if own_meal is not None:

@@ -115,7 +115,8 @@ or a day summary posted then, belongs to the evening before, and `/today` still 
 - **Replies and mentions.** Reply to one of the bot's messages, or mention `@yourbot` in a
   message, and Claude answers it (prompt: [`prompts/chat.md`](prompts/chat.md)). If the
   mention is itself a reply to a friend's message, that message is passed along too. Replies
-  between people are ignored. In a private chat every text message gets an answer.
+  between people are ignored. In a private chat every text message gets an answer. Claude
+  sees the person's meals and workouts logged today, so "what did I eat today?" works.
   Chat replies have their own `RATE_LIMIT_PER_HOUR` budget.
 - **What's new.** On startup the bot posts the notes from [`changelog.yaml`](changelog.yaml)
   to each group in `ALLOWED_CHAT_IDS` that hasn't seen the newest release yet. The last
