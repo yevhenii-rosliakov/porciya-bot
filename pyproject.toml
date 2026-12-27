@@ -21,6 +21,7 @@ dependencies = [
 
 [project.scripts]
 porciya-bot = "porciya_bot.main:run"
+porciya-admin = "porciya_bot.admin:main"
 
 [dependency-groups]
 dev = [

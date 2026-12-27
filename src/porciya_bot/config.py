@@ -66,6 +66,8 @@ class Settings(BaseSettings):
 
     allowed_chat_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
     allow_private: bool = False
+    # Telegram user ids that may use /admin, in a private chat even without ALLOW_PRIVATE.
+    admin_user_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
 
     db_path: Path = Path("/data/porciya.db")
     timezone: str = "Europe/Warsaw"
@@ -102,7 +104,7 @@ class Settings(BaseSettings):
 
     resources_dir: Path = Field(default_factory=_default_resources_dir)
 
-    @field_validator("allowed_chat_ids", mode="before")
+    @field_validator("allowed_chat_ids", "admin_user_ids", mode="before")
     @classmethod
     def _split_ids(cls, v: object) -> object:
         if isinstance(v, str):

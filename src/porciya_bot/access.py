@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 GROUP_TYPES = {"group", "supergroup"}
 # Commands answered in any chat, so admins can discover the chat id before allowlisting it.
 ALWAYS_ALLOWED_COMMANDS = {"/chatid"}
+ADMIN_COMMAND = "/admin"
 
 
 def is_chat_allowed(chat_type: str, chat_id: int, settings: Settings) -> bool:
@@ -24,6 +25,16 @@ def is_chat_allowed(chat_type: str, chat_id: int, settings: Settings) -> bool:
     if chat_type in GROUP_TYPES:
         return chat_id in settings.allowed_chat_ids
     return False
+
+
+def _is_admin_request(message: Message, settings: Settings) -> bool:
+    """/admin works for admins in a private chat, whether or not others may write there."""
+    return (
+        message.chat.type == "private"
+        and message.from_user is not None
+        and message.from_user.id in settings.admin_user_ids
+        and _command(message.text) == ADMIN_COMMAND
+    )
 
 
 def _command(text: str | None) -> str | None:
@@ -45,6 +56,8 @@ class AllowlistMiddleware(BaseMiddleware):
     ) -> Any:
         if isinstance(event, Message):
             if _command(event.text) in ALWAYS_ALLOWED_COMMANDS:
+                return await handler(event, data)
+            if _is_admin_request(event, self.settings):
                 return await handler(event, data)
             if not is_chat_allowed(event.chat.type, event.chat.id, self.settings):
                 if event.chat.id not in self._reported:

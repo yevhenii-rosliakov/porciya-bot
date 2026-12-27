@@ -45,6 +45,8 @@ config:
   # Group chat ids the bot works in (use /chatid in the group).
   allowedChatIds: []
   allowPrivate: false
+  # Telegram user ids that may use /admin (your id: /chatid in a private chat with the bot).
+  adminUserIds: []
   timezone: Europe/Warsaw
   defaultLanguage: uk
   mealWindowSeconds: 60

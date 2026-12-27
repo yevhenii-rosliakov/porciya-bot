@@ -12,6 +12,7 @@ from aiogram import Bot
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
+from aiogram.types import User as TelegramUser
 
 from .analyzer import (
     ActivityCorrection,
@@ -29,6 +30,7 @@ from .maintenance import observed_maintenance
 from .pipeline import MealPipeline
 from .profile import profile_payload
 from .ratelimit import Quota
+from .usage import attributed_to
 
 log = logging.getLogger(__name__)
 
@@ -103,10 +105,14 @@ class ChatResponder:
         return is_reply_to_bot(message, self.me) or mentions_bot(message, self.me)
 
     async def respond(self, message: Message) -> None:
-        s = self.settings
         u = message.from_user
         if u is None or u.is_bot:
             return
+        with attributed_to(u.id, message.chat.id):
+            await self._respond(message, u)
+
+    async def _respond(self, message: Message, u: TelegramUser) -> None:
+        s = self.settings
         chat_id = message.chat.id
         lang = await self.pipeline.user_language(u.id)
 

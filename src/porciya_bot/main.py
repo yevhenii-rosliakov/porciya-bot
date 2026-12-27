@@ -18,7 +18,7 @@ from .changelog import announce, load_changelog
 from .chat import BotIdentity, ChatResponder
 from .config import Settings
 from .db.repo import Database
-from .handlers import chat, commands, photos
+from .handlers import admin, chat, commands, photos
 from .health import HealthState, start_health_server
 from .llm import LLMClient, ModelRouter, Task
 from .logging_setup import setup_logging
@@ -28,6 +28,7 @@ from .pipeline import MealPipeline
 from .profile_factors import backfill_factors
 from .ratelimit import Quota
 from .scheduler import Scheduler
+from .usage import UsageRecorder
 
 log = logging.getLogger("porciya_bot")
 
@@ -83,7 +84,7 @@ async def amain(settings: Settings) -> None:
     )
     router = ModelRouter(settings)
     analyzer = Analyzer(
-        LLMClient(client, router),
+        LLMClient(client, router, UsageRecorder(db)),
         Prompts.load(settings.prompts_dir),
         min_confidence=settings.extract_min_confidence,
     )
@@ -140,6 +141,7 @@ async def amain(settings: Settings) -> None:
 
     dp = Dispatcher()
     dp.message.outer_middleware(AllowlistMiddleware(settings))
+    dp.include_router(admin.build_router(settings, db))
     dp.include_router(commands.build_router(settings, db, pipeline, analyzer))
     dp.include_router(photos.build_router(buffer, identity))
     dp.include_router(chat.build_router(responder))

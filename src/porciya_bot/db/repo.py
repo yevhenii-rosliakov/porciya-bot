@@ -6,14 +6,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 
-from sqlalchemy import delete, event, func, select, text
+from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .models import (
+    NO_USER,
     Activity,
     ChatAnnouncement,
     DailySummary,
     Joke,
+    LLMCall,
     Meal,
     ScheduledPost,
     UsageEvent,
@@ -87,6 +89,11 @@ async def upsert_user(
 
 
 async def forget_user(session: AsyncSession, user_id: int) -> bool:
+    # What was spent stays in the totals, but no longer says on whom. Before the check:
+    # people who only chat have calls and no row in ``users``.
+    await session.execute(
+        update(LLMCall).where(LLMCall.user_id == user_id).values(user_id=NO_USER, chat_id=None)
+    )
     user = await session.get(User, user_id)
     if user is None:
         return False
