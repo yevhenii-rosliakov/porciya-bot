@@ -3,7 +3,7 @@
 Code elsewhere names a ``Task``; ``ModelRouter.get_model(task)`` resolves it to the model
 configured for that task (MODEL_* settings), so no model ID is hardcoded outside config.
 Every call is logged with its task, model, token usage and latency, so cost per task and per
-model can be compared from the logs.
+model can be compared from the logs, and stored per user for the admin reports (usage.py).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any
 import anthropic
 
 from .config import Settings
+from .usage import UsageRecorder, attempts
 
 log = logging.getLogger(__name__)
 
@@ -95,9 +96,15 @@ class LLMError(Exception):
 
 
 class LLMClient:
-    def __init__(self, client: anthropic.AsyncAnthropic, router: ModelRouter) -> None:
+    def __init__(
+        self,
+        client: anthropic.AsyncAnthropic,
+        router: ModelRouter,
+        recorder: UsageRecorder | None = None,
+    ) -> None:
         self._client = client
         self.router = router
+        self._recorder = recorder
 
     async def call(
         self,
@@ -129,10 +136,10 @@ class LLMClient:
         try:
             response = await self._client.beta.messages.create(**kwargs)
         except (anthropic.APIConnectionError, anthropic.RateLimitError) as e:
-            self._log_failure(task, route.model, started, type(e).__name__)
+            await self._failed(task, route.model, started, type(e).__name__)
             raise LLMError(type(e).__name__) from e
         except anthropic.APIStatusError as e:
-            self._log_failure(task, route.model, started, f"{type(e).__name__} {e.status_code}")
+            await self._failed(task, route.model, started, f"{type(e).__name__} {e.status_code}")
             raise LLMError(f"{type(e).__name__} {e.status_code}") from e
 
         usage = getattr(response, "usage", None)
@@ -153,13 +160,16 @@ class LLMClient:
                 "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", None),
             },
         )
+        if self._recorder is not None:
+            await self._recorder.record(
+                str(task), attempts(usage, requested=route.model, served_by=served_by)
+            )
         text = "".join(
             getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text"
         ).strip()
         return LLMResponse(text=text, stop_reason=stop_reason, model=served_by)
 
-    @staticmethod
-    def _log_failure(task: Task, model: str, started: float, err: str) -> None:
+    async def _failed(self, task: Task, model: str, started: float, err: str) -> None:
         log.warning(
             "claude call failed",
             extra={
@@ -169,3 +179,5 @@ class LLMClient:
                 "err": err,
             },
         )
+        if self._recorder is not None:
+            await self._recorder.record_failure(str(task), model, err)

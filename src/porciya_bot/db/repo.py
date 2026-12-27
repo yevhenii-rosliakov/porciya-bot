@@ -87,6 +87,8 @@ async def upsert_user(
 
 
 async def forget_user(session: AsyncSession, user_id: int) -> bool:
+    """Deletes everything but ``llm_calls``: whoever pays for the bot still sees what each
+    person cost, by ID and name. The /forgetme texts say so."""
     user = await session.get(User, user_id)
     if user is None:
         return False

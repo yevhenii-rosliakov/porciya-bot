@@ -26,6 +26,11 @@ data:
   {{- end }}
   ALLOWED_CHAT_IDS: {{ join "," $chatIds | quote }}
   ALLOW_PRIVATE: {{ .Values.config.allowPrivate | quote }}
+  {{- $adminIds := list }}
+  {{- range .Values.config.adminUserIds }}
+  {{- $adminIds = append $adminIds (printf "%d" (int64 .)) }}
+  {{- end }}
+  ADMIN_USER_IDS: {{ join "," $adminIds | quote }}
   DB_PATH: "/data/porciya.db"
   TIMEZONE: {{ .Values.config.timezone | quote }}
   DEFAULT_LANGUAGE: {{ .Values.config.defaultLanguage | quote }}

@@ -309,6 +309,9 @@ def build_router(
         async with db.session() as session:
             user = await ensure_user(session, message)
             setattr(user, field, value)
+            # Saved first: an open write would lock the DB for as long as Claude takes, also
+            # for storing that call's own usage.
+            await session.commit()
             await refresh_factors(user, analyzer)
             await session.commit()
         await message.reply(t("profile.cleared" if value is None else "profile.saved", lang))

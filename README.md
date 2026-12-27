@@ -179,7 +179,8 @@ recent jokes to the model so it doesn't repeat itself.
 | `/tz Europe/Kyiv` | Your timezone, for your day boundaries everywhere (`/tz -` goes back to `TIMEZONE`). Scheduled posts still go out on the bot's time |
 | `/profile` | What the bot knows about you, your targets (calories, protein range, fibre) and weight trend |
 | `/chatid` | Show the chat ID |
-| `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
+| `/forgetme` | Delete your data (confirm with `/forgetme yes`); the usage record for the admin reports stays |
+| `/admin` | Usage and cost reports, for `ADMIN_USER_IDS` only, see [Admin reports](#admin-reports) |
 | `/help` | Help |
 
 ## Configuration
@@ -206,6 +207,7 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `ANTHROPIC_MAX_RETRIES` | `4` | SDK retries with exponential backoff on 429/5xx/network errors |
 | `ALLOWED_CHAT_IDS` | empty | comma-separated group IDs |
 | `ALLOW_PRIVATE` | `false` | |
+| `ADMIN_USER_IDS` | empty | comma-separated Telegram user IDs that may use `/admin` |
 | `DB_PATH` | `/data/porciya.db` | |
 | `TIMEZONE` | `Europe/Warsaw` | sets day boundaries, together with `SUMMARY_CUTOFF_HOUR`, for everyone without a `/tz` of their own, and the time of scheduled posts |
 | `DEFAULT_LANGUAGE` | `uk` | loads `locales/<lang>.yaml` |
@@ -257,6 +259,38 @@ kubectl logs deploy/porciya-bot | jq -s 'map(select(.msg=="claude call"))
   | group_by(.model) | map({model: .[0].model, calls: length,
     input: (map(.input_tokens) | add), output: (map(.output_tokens) | add)})'
 ```
+
+## Admin reports
+
+Every Claude call is stored in the `llm_calls` table with the person it was made for, its
+tokens and an estimated cost. The same reports come from the bot and from the container:
+
+| In a private chat with the bot | In the container | Shows |
+|---|---|---|
+| `/admin` | `porciya-admin` | today, 7 and 30 days: people, calls, failures, cost; today's analyses against `DAILY_ANALYSIS_CAP` |
+| `/admin users 30` | `porciya-admin users --days 30` | tokens and cost per person |
+| `/admin tasks 30` | `porciya-admin tasks --days 30` | tokens and cost per model and task |
+| `/admin days 30` | `porciya-admin days --days 30` | tokens and cost per day |
+| `/admin errors 30` | `porciya-admin errors --days 30` | failed Claude calls |
+
+```bash
+docker compose exec porciya-bot porciya-admin users --days 30
+kubectl -n porciya exec deploy/porciya-bot -- porciya-admin users --days 30
+```
+
+- **Access.** Put your Telegram user ID into `ADMIN_USER_IDS` (Helm: `config.adminUserIds`).
+  To find it, send `/chatid` to the bot in a private chat: there the chat ID is your user ID.
+  `/admin` works in a private chat even with `ALLOW_PRIVATE=false`; in a group the bot only
+  asks to move there, and it doesn't answer other people at all.
+- **Period.** Calendar days in `TIMEZONE`, today included; 7 without a number. `in` is all
+  input tokens, cached ones included.
+- **Cost** is an estimate at the list prices in `pricing.py`, fixed when the call is made. The
+  bill is in the [Claude Console](https://platform.claude.com/). Calls to a model without a
+  price there are listed under the report.
+- **People** are listed under the `users` table with their Telegram ID, name and @username, as
+  of their latest call. This record is kept after `/forgetme`, which tells the person so.
+  `(no user)` is the weekly recap.
+- Counting starts with the version that added this; earlier calls are only in the logs.
 
 ## Run locally
 
@@ -355,6 +389,9 @@ src/porciya_bot/
   llm.py           per-task model routing, the API call, usage/latency logging
   analyzer.py      the tasks: classify, extract, review, summary, activity, reply; schemas
   pipeline.py      download → analyze → store → reply
+  usage.py         stores every call's tokens and cost, and who it was for
+  pricing.py       Claude list prices
+  admin.py         admin reports and the porciya-admin command
   backdate.py      "вчора 19:30 …": logging for yesterday
   chat.py          answers replies to the bot and @mentions
   profile.py       profile payload for Claude, BMR, daily targets, weight change and trend
@@ -363,7 +400,7 @@ src/porciya_bot/
   profile_factors.py  activity factors and goal read off /activity and /about
   changelog.py     posts "what's new" once per release
   scheduler.py     the evening digest and the weekly recap
-  handlers/        photos.py, commands.py, chat.py
+  handlers/        photos.py, commands.py, chat.py, admin.py
   db/              models.py, repo.py, stats.py
   ratelimit.py     per-user hourly limits and the daily cap, kept in the DB
   images.py        downscales images over 5 MB

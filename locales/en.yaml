@@ -39,7 +39,7 @@ help:
     /remind off — leave me out of the evening and weekly posts (/remind on to come back)
     /lang uk or /lang en — language
     /chatid — this chat's ID
-    /forgetme — delete all my data
+    /forgetme — delete my data (except token usage)
     /help — this help
 
 chatid: "🆔 This chat's ID: <code>{chat_id}</code>"
@@ -140,9 +140,9 @@ commands:
   forgetme: "Delete my data"
 
 forgetme:
-  confirm: "⚠️ This deletes all your meals, summaries, weight, profile and the jokes about you. Confirm: <code>/forgetme yes</code>"
-  done: "🧹 Done, you're forgotten. As if you never ate."
-  nothing: "🤷 I don't remember you anyway."
+  confirm: "⚠️ This deletes all your meals, summaries, weight, profile and the jokes about you. Only the Claude usage record stays: your Telegram ID, name, tokens and cost, visible to the admin. Confirm: <code>/forgetme yes</code>"
+  done: "🧹 Done, you're forgotten. As if you never ate. Only the token usage record stays."
+  nothing: "🤷 Nothing to delete: I have no meals or profile of yours."
 
 profile:
   text: |

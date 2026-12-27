@@ -44,6 +44,7 @@ from .meal_buffer import BufferedMeal
 from .profile import profile_payload
 from .ratelimit import REVISION, Quota, Verdict
 from .split import split_html
+from .usage import attributed_to
 
 log = logging.getLogger(__name__)
 
@@ -232,7 +233,8 @@ class MealPipeline:
         self._prune()
         lock = self._locks.setdefault(meal.token, asyncio.Lock())
         async with lock:
-            await self._process_locked(meal)
+            with attributed_to(meal.user_id, meal.chat_id, meal.first_name, meal.username):
+                await self._process_locked(meal)
 
     async def _process_locked(self, meal: BufferedMeal) -> None:
         s = self.settings

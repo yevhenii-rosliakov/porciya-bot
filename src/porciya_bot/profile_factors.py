@@ -13,6 +13,7 @@ from .analyzer import Analyzer, AnalyzerError
 from .db.models import User
 from .db.repo import Database
 from .profile import snap_factor
+from .usage import attributed_to
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,8 @@ async def refresh_factors(user: User, analyzer: Analyzer) -> None:
         user.goal = user.special_condition = None
         return
     try:
-        factors = await analyzer.read_profile(user.activity or "", user.about or "")
+        with attributed_to(user.id, user.chat_id, user.first_name, user.username):
+            factors = await analyzer.read_profile(user.activity or "", user.about or "")
     except AnalyzerError as e:
         log.warning("profile factors failed", extra={"err": str(e)})
         return

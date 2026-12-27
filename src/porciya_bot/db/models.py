@@ -24,6 +24,10 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+# In place of a user id on usage that is nobody's: the weekly recap.
+NO_USER = 0
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -205,4 +209,36 @@ class UsageEvent(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger)
     # "meal" | "chat" | "meal_rev" (a meal re-analysed after a follow-up photo) | "recap"
     kind: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LLMCall(Base):
+    """One Claude call with its tokens and cost, for the admin reports. Kept for good, unlike
+    ``UsageEvent``, and even after /forgetme. After a refusal fallback each model's attempt
+    has its own row."""
+
+    __tablename__ = "llm_calls"
+    __table_args__ = (
+        Index("ix_llm_calls_at", "created_at"),
+        Index("ix_llm_calls_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # ``NO_USER`` for the bot's own calls. No foreign key: people who only chat have no row
+    # in ``users``, and /forgetme deletes that row.
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    # First name and @username at the time of the call, kept here for the same reason.
+    user_name: Mapped[str | None] = mapped_column(String(330), nullable=True)
+    chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    task: Mapped[str] = mapped_column(String(32))
+    # The model that ran, not the one asked for.
+    model: Mapped[str] = mapped_column(String(64))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # Estimated at the prices of the day (pricing.py). NULL: the model's price isn't known.
+    cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Set when the call failed; it has no tokens then.
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

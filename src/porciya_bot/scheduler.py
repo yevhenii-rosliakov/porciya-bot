@@ -19,13 +19,14 @@ from .analyzer import Analyzer, AnalyzerError
 from .changelog import SendFn
 from .config import WEEKDAYS, Settings
 from .db import repo, stats
-from .db.models import User, utcnow
+from .db.models import NO_USER, User, utcnow
 from .db.repo import Database
 from .formatting import DigestRow, esc, format_digest, format_top
 from .i18n import t
 from .leaderboard import DAYS, Standing, leaderboard
 from .maintenance import day_targets
 from .ratelimit import RECAP, Quota, Verdict
+from .usage import attributed_to
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +35,6 @@ TICK_SECONDS = 60
 # A chat that can't be posted to (the bot was removed, Telegram is down) is tried this many
 # times a day, a tick apart.
 MAX_ATTEMPTS = 10
-# Usage events need a user id; this one is nobody's.
-NO_USER = 0
 
 
 class Scheduler:
@@ -216,7 +215,8 @@ class Scheduler:
             for s in standings
         ]
         try:
-            return await self.analyzer.recap(table, t("language_name", lang))
+            with attributed_to(NO_USER, chat_id):
+                return await self.analyzer.recap(table, t("language_name", lang))
         except AnalyzerError as e:
             log.error("recap comment failed", extra={"chat_id": chat_id, "err": str(e)})
             await self.quota.give_back(NO_USER, chat_id, RECAP)
