@@ -179,7 +179,7 @@ recent jokes to the model so it doesn't repeat itself.
 | `/tz Europe/Kyiv` | Your timezone, for your day boundaries everywhere (`/tz -` goes back to `TIMEZONE`). Scheduled posts still go out on the bot's time |
 | `/profile` | What the bot knows about you, your targets (calories, protein range, fibre) and weight trend |
 | `/chatid` | Show the chat ID |
-| `/forgetme` | Delete all your data (confirm with `/forgetme yes`) |
+| `/forgetme` | Delete your data (confirm with `/forgetme yes`); the usage record for the admin reports stays |
 | `/admin` | Usage and cost reports, for `ADMIN_USER_IDS` only, see [Admin reports](#admin-reports) |
 | `/help` | Help |
 
@@ -287,8 +287,9 @@ kubectl -n porciya exec deploy/porciya-bot -- porciya-admin users --days 30
 - **Cost** is an estimate at the list prices in `pricing.py`, fixed when the call is made. The
   bill is in the [Claude Console](https://platform.claude.com/). Calls to a model without a
   price there are listed under the report.
-- **`(no user)`** is the weekly recap and the past usage of people who sent `/forgetme`.
-  Someone who has only chatted with the bot is shown by ID.
+- **People** are listed under the `users` table with their Telegram ID, name and @username, as
+  of their latest call. This record is kept after `/forgetme`, which tells the person so.
+  `(no user)` is the weekly recap.
 - Counting starts with the version that added this; earlier calls are only in the logs.
 
 ## Run locally

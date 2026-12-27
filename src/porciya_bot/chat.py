@@ -108,7 +108,7 @@ class ChatResponder:
         u = message.from_user
         if u is None or u.is_bot:
             return
-        with attributed_to(u.id, message.chat.id):
+        with attributed_to(u.id, message.chat.id, u.first_name, u.username):
             await self._respond(message, u)
 
     async def _respond(self, message: Message, u: TelegramUser) -> None:

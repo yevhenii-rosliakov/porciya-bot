@@ -233,7 +233,7 @@ class MealPipeline:
         self._prune()
         lock = self._locks.setdefault(meal.token, asyncio.Lock())
         async with lock:
-            with attributed_to(meal.user_id, meal.chat_id):
+            with attributed_to(meal.user_id, meal.chat_id, meal.first_name, meal.username):
                 await self._process_locked(meal)
 
     async def _process_locked(self, meal: BufferedMeal) -> None:

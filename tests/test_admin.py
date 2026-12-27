@@ -82,7 +82,7 @@ def test_configured_models_have_prices(tmp_path) -> None:
 
 async def test_calls_are_stored_for_the_person_who_caused_them(db, settings) -> None:
     llm = client_for(db, settings, text_response("a"), text_response("b"), api_error(529))
-    with attributed_to(7, -100):
+    with attributed_to(7, -100, "О\nля", "olya"):
         await llm.call(Task.REPLY, system="s", content=[])
     await llm.call(Task.REPLY, system="s", content=[])
     with attributed_to(7, -100), pytest.raises(LLMError):
@@ -91,7 +91,8 @@ async def test_calls_are_stored_for_the_person_who_caused_them(db, settings) -> 
     assert (ok.user_id, ok.chat_id, ok.task, ok.model) == (7, -100, "reply", "claude-sonnet-5-5")
     assert (ok.input_tokens, ok.output_tokens, ok.error) == (10, 10, None)
     assert ok.cost_usd == pytest.approx(0.00012)
-    assert (nobody.user_id, nobody.chat_id) == (NO_USER, None)
+    assert ok.user_name == "О ля @olya"
+    assert (nobody.user_id, nobody.user_name, nobody.chat_id) == (NO_USER, None, None)
     assert (failed.user_id, failed.cost_usd, failed.output_tokens) == (7, 0, 0)
     assert failed.error is not None and "529" in failed.error
 
@@ -117,6 +118,8 @@ async def test_meals_chat_and_recap_are_attributed(db, settings, fake_bot) -> No
         (PETRO.id, -100, "reply"),
         (NO_USER, -200, "reply"),
     ]
+    names = [r.user_name for r in await stored(db)]
+    assert all(names[:3]) and names[3] is None
 
 
 async def test_a_fallback_stores_both_attempts(db, settings) -> None:
@@ -165,15 +168,15 @@ async def test_profile_call_of_a_new_user_is_stored(db, settings) -> None:
         assert (await repo.get_user(s, 7)).goal == "lose"
 
 
-async def test_forgetme_keeps_the_cost_but_not_the_person(db) -> None:
+async def test_forgetme_keeps_who_the_cost_was_for(db, settings) -> None:
     async with db.session() as s:
         await add_user(s, 1)
-        s.add_all([call(1), call(2), call(3)])  # 2 has only chatted: no row in users
-        await repo.forget_user(s, 1)
-        await repo.forget_user(s, 2)
+        s.add_all([call(1, utcnow(), user_name="Old"), call(1, utcnow(), user_name="Оля @olya")])
+        assert await repo.forget_user(s, 1)
         await s.commit()
-    rows = await stored(db)
-    assert [(r.user_id, r.chat_id) for r in rows] == [(NO_USER, None)] * 2 + [(3, -100)]
+        assert await repo.get_user(s, 1) is None
+    report = await admin.build_report(db, settings, "users")
+    assert "1 Оля @olya" in report.splitlines() and "$0.10" in report and "Old" not in report
 
 
 # --- reports -------------------------------------------------------------------------------
@@ -183,13 +186,23 @@ async def test_forgetme_keeps_the_cost_but_not_the_person(db) -> None:
 async def usage(db, monkeypatch):
     monkeypatch.setattr("porciya_bot.admin.utcnow", lambda: NOW)
     async with db.session() as s:
-        await add_user(s, 1, name="Оля <3")
-        await add_user(s, 2, name="Петро")
         s.add_all(
             [
-                call(1, input_tokens=1000, cache_read_tokens=500, output_tokens=200),
+                call(
+                    1,
+                    user_name="Оля <3",
+                    input_tokens=1000,
+                    cache_read_tokens=500,
+                    output_tokens=200,
+                ),
                 call(1, NOW - timedelta(days=1), task="reply", input_tokens=500),
-                call(2, input_tokens=2_000_000, output_tokens=10, cost_usd=4.0),
+                call(
+                    2,
+                    user_name="Петро @petro_the_great",
+                    input_tokens=2_000_000,
+                    output_tokens=10,
+                    cost_usd=4.0,
+                ),
                 call(2, cost_usd=0.0, error="APIStatusError 529"),
                 call(55, model="claude-new-9", cost_usd=None),
                 call(NO_USER, cost_usd=0.001),
@@ -210,12 +223,13 @@ async def test_users_report(usage, settings) -> None:
     lines = [" ".join(line.split()) for line in text.splitlines()]
     assert lines[0] == "Usage per person, last 7 days"
     assert lines[3:8] == [
-        "Петро 1 2.00M 10 $4.00",
+        "Петро @petro 1 2.00M 10 $4.00",
         "Оля <3 2 2.0k 200 $0.10",
         "(no user) 1 0 0 <$0.01",
         "55 1 0 0 $0.00",
         "total 5 2.00M 210 $4.10",
     ]
+    assert lines[9:13] == ["Telegram IDs", "2 Петро @petro_the_great", "1 Оля <3", "55"]
     assert "claude-new-9 (1 calls)" in text
     assert "$9.10" in await admin.build_report(usage, settings, "users", 8)
 

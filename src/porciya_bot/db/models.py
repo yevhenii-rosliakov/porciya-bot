@@ -24,8 +24,7 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-# In place of a user id on usage that is nobody's: the weekly recap, people who left by
-# /forgetme.
+# In place of a user id on usage that is nobody's: the weekly recap.
 NO_USER = 0
 
 
@@ -215,7 +214,8 @@ class UsageEvent(Base):
 
 class LLMCall(Base):
     """One Claude call with its tokens and cost, for the admin reports. Kept for good, unlike
-    ``UsageEvent``; after a refusal fallback each model's attempt has its own row."""
+    ``UsageEvent``, and even after /forgetme. After a refusal fallback each model's attempt
+    has its own row."""
 
     __tablename__ = "llm_calls"
     __table_args__ = (
@@ -225,8 +225,10 @@ class LLMCall(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # ``NO_USER`` for the bot's own calls. No foreign key: people who only chat have no row
-    # in ``users``.
+    # in ``users``, and /forgetme deletes that row.
     user_id: Mapped[int] = mapped_column(BigInteger)
+    # First name and @username at the time of the call, kept here for the same reason.
+    user_name: Mapped[str | None] = mapped_column(String(330), nullable=True)
     chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     task: Mapped[str] = mapped_column(String(32))
     # The model that ran, not the one asked for.

@@ -21,6 +21,7 @@ def upgrade() -> None:
         "llm_calls",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("user_id", sa.BigInteger(), nullable=False),
+        sa.Column("user_name", sa.String(330), nullable=True),
         sa.Column("chat_id", sa.BigInteger(), nullable=True),
         sa.Column("task", sa.String(32), nullable=False),
         sa.Column("model", sa.String(64), nullable=False),

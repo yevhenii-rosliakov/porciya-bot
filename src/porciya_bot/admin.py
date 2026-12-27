@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .clock import DayClock
 from .config import Settings
-from .db.models import NO_USER, LLMCall, UsageEvent, User, utcnow
+from .db.models import NO_USER, LLMCall, UsageEvent, utcnow
 from .db.repo import Database
 
 DEFAULT_DAYS, MAX_DAYS = 7, 365
@@ -116,16 +116,18 @@ async def summary_report(session: AsyncSession, settings: Settings, now: datetim
 async def users_report(session: AsyncSession, settings: Settings, now: datetime, days: int) -> str:
     since = _since(settings, now, days)
     found = await session.execute(
-        select(LLMCall.user_id, User.first_name, _CALLS, _INPUT, _OUTPUT, _COST)
-        .outerjoin(User, User.id == LLMCall.user_id)
+        select(LLMCall.user_id, _CALLS, _INPUT, _OUTPUT, _COST)
         .where(LLMCall.created_at >= since)
-        .group_by(LLMCall.user_id, User.first_name)
+        .group_by(LLMCall.user_id)
         .order_by(func.coalesce(_COST, 0).desc(), _INPUT.desc())
     )
-    rows, totals = [], [0, 0, 0, 0.0]
-    for user_id, name, calls, tokens_in, tokens_out, cost in found:
-        # Someone who only ever chatted with the bot has no profile, so no name.
-        who = "(no user)" if user_id == NO_USER else " ".join((name or "").split()) or str(user_id)
+    names = await _names(session)
+    rows, people, totals = [], [], [0, 0, 0, 0.0]
+    for user_id, calls, tokens_in, tokens_out, cost in found:
+        name = names.get(user_id)
+        who = "(no user)" if user_id == NO_USER else name or str(user_id)
+        if user_id != NO_USER:
+            people.append(f"{user_id} {name or ''}".rstrip())
         values = (calls, tokens_in, tokens_out, cost or 0)
         rows.append([who[:NAME_WIDTH], *_usage_cells(*values)])
         totals = [a + b for a, b in zip(totals, values, strict=True)]
@@ -134,7 +136,20 @@ async def users_report(session: AsyncSession, settings: Settings, now: datetime,
         return f"{title}\n\nNo Claude calls."
     rows.append(["total", *_usage_cells(*totals)])
     text = f"{title}\n\n" + table(["", "calls", "in", "out", "cost"], rows)
+    if people:  # below the table: with IDs in it, a row would not fit on a phone
+        text += "\n\nTelegram IDs\n" + "\n".join(people)
     return text + await _unpriced_note(session, since)
+
+
+async def _names(session: AsyncSession) -> dict[int, str]:
+    """Each person's name as of their latest call; it outlives /forgetme."""
+    latest = (
+        select(func.max(LLMCall.id)).where(LLMCall.user_name.is_not(None)).group_by(LLMCall.user_id)
+    )
+    found = await session.execute(
+        select(LLMCall.user_id, LLMCall.user_name).where(LLMCall.id.in_(latest))
+    )
+    return {user_id: name for user_id, name in found}
 
 
 def _usage_cells(calls: int, tokens_in: int, tokens_out: int, cost: float) -> list[str]:

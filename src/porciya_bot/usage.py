@@ -20,13 +20,19 @@ from .pricing import cost_usd
 
 log = logging.getLogger(__name__)
 
-_caller: ContextVar[tuple[int, int | None]] = ContextVar("llm_caller", default=(NO_USER, None))
+_caller: ContextVar[tuple[int, int | None, str | None]] = ContextVar(
+    "llm_caller", default=(NO_USER, None, None)
+)
 
 
 @contextmanager
-def attributed_to(user_id: int, chat_id: int | None) -> Iterator[None]:
+def attributed_to(
+    user_id: int, chat_id: int | None, first_name: str | None = None, username: str | None = None
+) -> Iterator[None]:
     """Claude calls made inside are counted as this user's (``NO_USER``: the bot's own)."""
-    token = _caller.set((user_id, chat_id))
+    # split(): a name may contain line breaks, which would tear up the report's table.
+    name = " ".join([*(first_name or "").split(), *([f"@{username}"] if username else [])])
+    token = _caller.set((user_id, chat_id, name or None))
     try:
         yield
     finally:
@@ -98,12 +104,13 @@ class UsageRecorder:
 
     async def _store(self, rows: list[LLMCall]) -> None:
         """Never raises: bookkeeping must not cost anyone the answer already paid for."""
-        user_id, chat_id = _caller.get()
+        user_id, chat_id, name = _caller.get()
         now = utcnow()
         try:
             async with self.db.session() as session:
                 for row in rows:
-                    row.user_id, row.chat_id, row.created_at = user_id, chat_id, now
+                    row.user_id, row.user_name = user_id, name
+                    row.chat_id, row.created_at = chat_id, now
                     session.add(row)
                 await session.commit()
         except Exception:
