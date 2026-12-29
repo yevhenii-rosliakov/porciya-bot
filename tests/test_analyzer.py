@@ -26,7 +26,7 @@ from .fakes_anthropic import (
     text_response,
 )
 
-HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
+HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-6"
 
 
 def make_analyzer(settings, responses: list) -> tuple[Analyzer, FakeClient]:
@@ -125,6 +125,15 @@ async def test_review_invalid_twice_falls_back_to_plain_text(settings) -> None:
     assert "output_config" not in client.messages.calls[2] or (
         "format" not in client.messages.calls[2]["output_config"]
     )
+
+
+async def test_schema_enforcement_failed_is_retried(settings) -> None:
+    # The text parses, but at this stop reason it must be discarded.
+    failed = text_response(review_json(kcal=1), stop_reason="schema_enforcement_failed")
+    analyzer, client = make_analyzer(settings, [failed, text_response(review_json())])
+    result = await analyzer.review(IMAGES[:1], CTX)
+    assert result.review is not None and result.review.kcal == 850
+    assert len(client.messages.calls) == 2
 
 
 async def test_refusal_skips_retry(settings) -> None:

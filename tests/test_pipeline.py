@@ -28,7 +28,7 @@ from .fakes_anthropic import (
 )
 from .helpers import add_meal, add_user
 
-HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
+HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-6"
 
 
 def make_pipeline(fake_bot, db, settings, responses, limit: int = 20):

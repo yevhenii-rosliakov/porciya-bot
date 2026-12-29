@@ -706,7 +706,8 @@ class Prompts:
 
 
 def _parse[M: BaseModel](response: LLMResponse, model: type[M]) -> M:
-    if response.stop_reason in ("refusal", "max_tokens"):
+    # Anything else (refusal, max_tokens, schema_enforcement_failed) may not match the schema.
+    if response.stop_reason != "end_turn":
         raise InvalidOutput(f"stop_reason={response.stop_reason}")
     if not response.text:
         raise InvalidOutput("empty response")

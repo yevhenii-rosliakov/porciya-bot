@@ -20,8 +20,8 @@ from .conftest import ROOT, make_settings
 
 def test_settings_defaults_and_parsing(tmp_path) -> None:
     s = make_settings(tmp_path, allowed_chat_ids="-100, -5325")
-    assert (s.model_classify, s.model_review) == ("claude-haiku-5-5", "claude-sonnet-5-5")
-    assert s.max_tokens == 2000
+    assert (s.model_classify, s.model_review) == ("claude-haiku-5-5", "claude-sonnet-5-6")
+    assert s.max_tokens == 4000
     assert s.allowed_chat_ids == [-100, -5325]
     assert (s.meal_window_seconds, s.debounce_seconds, s.rate_limit_per_hour) == (60, 5, 20)
     with pytest.raises(ValidationError):

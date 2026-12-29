@@ -88,7 +88,7 @@ async def test_calls_are_stored_for_the_person_who_caused_them(db, settings) -> 
     with attributed_to(7, -100), pytest.raises(LLMError):
         await llm.call(Task.REVIEW, system="s", content=[])
     ok, nobody, failed = await stored(db)
-    assert (ok.user_id, ok.chat_id, ok.task, ok.model) == (7, -100, "reply", "claude-sonnet-5-5")
+    assert (ok.user_id, ok.chat_id, ok.task, ok.model) == (7, -100, "reply", "claude-sonnet-5-6")
     assert (ok.input_tokens, ok.output_tokens, ok.error) == (10, 10, None)
     assert ok.cost_usd == pytest.approx(0.00012)
     assert ok.user_name == "О ля @olya"
