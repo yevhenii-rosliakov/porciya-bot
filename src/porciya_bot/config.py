@@ -41,21 +41,21 @@ class Settings(BaseSettings):
     model_classify: str = "claude-haiku-5-5"
     model_extract: str = "claude-haiku-5-5"
     # Retried once with this model when extraction is invalid or below the confidence bar.
-    model_extract_fallback: str = "claude-sonnet-5-5"
-    model_review: str = "claude-sonnet-5-5"
-    model_summary: str = "claude-sonnet-5-5"
+    model_extract_fallback: str = "claude-sonnet-5-6"
+    model_review: str = "claude-sonnet-5-6"
+    model_summary: str = "claude-sonnet-5-6"
     # Comments on a workout screenshot (gym, cardio) in the persona.
-    model_activity: str = "claude-sonnet-5-5"
+    model_activity: str = "claude-sonnet-5-6"
     # Chat replies and meme reactions: tone and humor matter, so Sonnet, not Haiku.
-    model_reply: str = "claude-sonnet-5-5"
+    model_reply: str = "claude-sonnet-5-6"
     # A reply to a meal's review: decides whether it corrects the meal and recomputes it.
-    model_correct: str = "claude-sonnet-5-5"
+    model_correct: str = "claude-sonnet-5-6"
     # Reads activity factors and the weight goal off /activity and /about (rare, small).
     model_profile: str = "claude-haiku-5-5"
     extract_min_confidence: float = Field(default=0.7, ge=0, le=1)
 
     # Output cap for review, summary and reply calls (classify/extract use a small fixed cap).
-    max_tokens: int = Field(default=2000, ge=64)
+    max_tokens: int = Field(default=4000, ge=64)
     # Effort for review, summary and reply. Classify/extract always run at "low".
     anthropic_effort: Effort = "medium"
     # Server-side refusal fallback ("default" routing), sent only to models that support it.

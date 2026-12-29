@@ -193,15 +193,15 @@ All settings are environment variables. [`.env.example`](.env.example) lists eve
 | `ANTHROPIC_API_KEY` | — | required |
 | `MODEL_CLASSIFY` | `claude-haiku-5-5` | see [Models per task](#models-per-task) |
 | `MODEL_EXTRACT` | `claude-haiku-5-5` | |
-| `MODEL_EXTRACT_FALLBACK` | `claude-sonnet-5-5` | one retry when extraction fails |
+| `MODEL_EXTRACT_FALLBACK` | `claude-sonnet-5-6` | one retry when extraction fails |
 | `EXTRACT_MIN_CONFIDENCE` | `0.7` | extraction below this is retried on the fallback model |
-| `MODEL_REVIEW` | `claude-sonnet-5-5` | |
-| `MODEL_SUMMARY` | `claude-sonnet-5-5` | |
-| `MODEL_ACTIVITY` | `claude-sonnet-5-5` | |
-| `MODEL_REPLY` | `claude-sonnet-5-5` | |
-| `MODEL_CORRECT` | `claude-sonnet-5-5` | replies under a meal's review |
+| `MODEL_REVIEW` | `claude-sonnet-5-6` | |
+| `MODEL_SUMMARY` | `claude-sonnet-5-6` | |
+| `MODEL_ACTIVITY` | `claude-sonnet-5-6` | |
+| `MODEL_REPLY` | `claude-sonnet-5-6` | |
+| `MODEL_CORRECT` | `claude-sonnet-5-6` | replies under a meal's review |
 | `MODEL_PROFILE` | `claude-haiku-5-5` | activity factors and goal from `/activity`, `/about` |
-| `MAX_TOKENS` | `2000` | Output cap for review/summary/reply. Raise it if you see `stop_reason=max_tokens` in logs |
+| `MAX_TOKENS` | `4000` | Output cap for review/summary/reply, thinking included. Raise it if you see `stop_reason=max_tokens` in logs |
 | `ANTHROPIC_EFFORT` | `medium` | Effort for review/summary/reply, `low`…`max`; medium gives the model room to come up with jokes that land. Classify/extract always run at `low` |
 | `ANTHROPIC_FALLBACKS` | `true` | Server-side refusal fallback (`fallbacks: "default"`), sent only to models that support it (not Haiku) |
 | `ANTHROPIC_MAX_RETRIES` | `4` | SDK retries with exponential backoff on 429/5xx/network errors |

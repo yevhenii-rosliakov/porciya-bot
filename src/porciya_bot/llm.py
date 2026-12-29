@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Classification and extraction answer with a small JSON object; this cap leaves room for
 # the (low-effort) thinking that counts toward max_tokens.
-SMALL_MAX_TOKENS = 1024
+SMALL_MAX_TOKENS = 2048
 
 
 class Task(StrEnum):
@@ -164,9 +164,12 @@ class LLMClient:
             await self._recorder.record(
                 str(task), attempts(usage, requested=route.model, served_by=served_by)
             )
-        text = "".join(
+        texts = [
             getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text"
-        ).strip()
+        ]
+        # With a schema only the last block is the answer: since Sonnet 5.6 an earlier one can
+        # hold unfinished JSON.
+        text = "".join(texts if schema is None else texts[-1:]).strip()
         return LLMResponse(text=text, stop_reason=stop_reason, model=served_by)
 
     async def _failed(self, task: Task, model: str, started: float, err: str) -> None:

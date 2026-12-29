@@ -22,22 +22,22 @@ config:
     # Reads numbers off macro screenshots into strict JSON.
     extract: claude-haiku-5-5
     # Used for one retry when extraction is invalid JSON or below extractMinConfidence.
-    extractFallback: claude-sonnet-5-5
+    extractFallback: claude-sonnet-5-6
     # Reviews the plate against the logged macros (portion, hidden fats/sauces, mismatches).
-    review: claude-sonnet-5-5
+    review: claude-sonnet-5-6
     # Roasts a whole-day summary screenshot.
-    summary: claude-sonnet-5-5
+    summary: claude-sonnet-5-6
     # Comments on a workout screenshot (gym, cardio: calories burned).
-    activity: claude-sonnet-5-5
+    activity: claude-sonnet-5-6
     # Short replies: not-food/unclear photos, replies to the bot and @mentions.
-    reply: claude-haiku-5-5
+    reply: claude-sonnet-5-6
     # A reply under a meal's review: decides whether it corrects the meal and recomputes it.
-    correct: claude-sonnet-5-5
+    correct: claude-sonnet-5-6
     # Reads activity factors and the weight goal off /activity and /about.
     profile: claude-haiku-5-5
   extractMinConfidence: 0.7
-  # Output cap for review/summary/reply calls.
-  maxTokens: 2000
+  # Output cap for review/summary/reply calls, thinking included.
+  maxTokens: 4000
   # Effort for review/summary/reply; classify/extract always run at low.
   anthropicEffort: medium
   anthropicFallbacks: true
